@@ -55,6 +55,9 @@ class GeantSurfacePhysicsLoader
     // Insert Unified model surface
     void insert_unified(GeantSurfacePhysicsHelper const& helper);
 
+    // Insert DAVIS look-up-table model surface
+    void insert_davis(GeantSurfacePhysicsHelper const& helper);
+
     // Insert grid or analytic reflectivity into models_
     void insert_reflectivity(GeantSurfacePhysicsHelper const& helper);
 
