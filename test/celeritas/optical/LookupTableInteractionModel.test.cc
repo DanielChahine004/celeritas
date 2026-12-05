@@ -160,17 +160,18 @@ TEST_F(LookupTableInteractionModelTest, invalid_edges)
 // Azimuth and elevation of the angle pairs
 TEST_F(LookupTableInteractionModelTest, invalid_angles)
 {
-    static float const nan = std::numeric_limits<float>::quiet_NaN();
-    static float const inf = std::numeric_limits<float>::infinity();
-
-    expect_table_error("nonfinite reflection angle",
-                       [](auto& t) { t.reflection[1][1][0] = nan; });
-    expect_table_error("nonfinite reflection angle",
-                       [](auto& t) { t.reflection[0][0][1] = inf; });
-    expect_table_error("nonfinite transmission angle",
-                       [](auto& t) { t.transmission[1][0][0] = -inf; });
-    expect_table_error("nonfinite transmission angle",
-                       [](auto& t) { t.transmission[0][0][1] = nan; });
+    expect_table_error("nonfinite reflection angle", [](auto& t) {
+        t.reflection[1][1][0] = std::numeric_limits<float>::quiet_NaN();
+    });
+    expect_table_error("nonfinite reflection angle", [](auto& t) {
+        t.reflection[0][0][1] = std::numeric_limits<float>::infinity();
+    });
+    expect_table_error("nonfinite transmission angle", [](auto& t) {
+        t.transmission[1][0][0] = -std::numeric_limits<float>::infinity();
+    });
+    expect_table_error("nonfinite transmission angle", [](auto& t) {
+        t.transmission[0][0][1] = std::numeric_limits<float>::quiet_NaN();
+    });
 
     // Reflected directions must stay in the incident medium
     expect_table_error("reflection elevation 1.6 in bin 1",
