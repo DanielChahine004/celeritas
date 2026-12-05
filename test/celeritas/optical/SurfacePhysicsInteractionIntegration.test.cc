@@ -313,6 +313,52 @@ class SurfacePhysicsIntegrationBackPaintedTest
 
 //---------------------------------------------------------------------------//
 /*!
+ * Build a DAVIS surface with constant reflectivity and single angle pairs.
+ *
+ * Reflected photons have an elevation of 0.3 rad (staying in the incident
+ * volume) and transmitted photons 2.5 rad (entering the next volume).
+ */
+class SurfacePhysicsIntegrationDavisTest
+    : public SurfacePhysicsInteractionIntegrationTest
+{
+  public:
+    void setup_surface_models(inp::OpticalSurfacePhysics& input) const final
+    {
+        PhysSurfaceId phys_surface{0};
+
+        input.materials.push_back({});
+        input.roughness.polished.emplace(phys_surface, inp::NoRoughness{});
+        input.reflectivity.fresnel.emplace(phys_surface,
+                                           inp::FresnelReflection{});
+
+        inp::DavisInteraction davis;
+        davis.finish = DavisFinish::polished;
+        if (efficiency_ > 0)
+        {
+            davis.efficiency.x = {1e-9, 1e-3};
+            davis.efficiency.y = {efficiency_, efficiency_};
+        }
+        input.interaction.davis.emplace(phys_surface, davis);
+
+        inp::DavisLookupTable table;
+        table.reflectivity.assign(90, reflectivity_);
+        table.reflection.assign(90, {{0.f, 0.3f}});
+        if (has_transmission_)
+        {
+            table.transmission.assign(90, {{0.f, 2.5f}});
+        }
+        input.interaction.davis_tables.emplace(DavisFinish::polished,
+                                               std::move(table));
+    }
+
+  protected:
+    double reflectivity_{0};
+    double efficiency_{0};
+    bool has_transmission_{true};
+};
+
+//---------------------------------------------------------------------------//
+/*!
  * Transmit through a gap layer, backscatter, and transmit back.
  *
  * Crossing the surface takes three surface physics iterations. With one
@@ -408,6 +454,67 @@ TEST_F(SurfacePhysicsIntegrationTransmitTest, transmit)
     expected.num_refracted = {100, 100, 100};
     expected.num_reflected = {0, 0, 0};
     expected.num_absorbed = {0, 0, 0};
+
+    this->reference_run(angles, expected);
+}
+
+//---------------------------------------------------------------------------//
+// DAVIS look-up tables
+TEST_F(SurfacePhysicsIntegrationDavisTest, reflect)
+{
+    reflectivity_ = 1;
+
+    std::vector<RealTurn> angles{RealTurn{0}, 30 * degree, 60 * degree};
+
+    SurfaceTestResults expected;
+    expected.num_reflected = {100, 100, 100};
+    expected.num_refracted = {0, 0, 0};
+    expected.num_absorbed = {0, 0, 0};
+
+    this->reference_run(angles, expected);
+}
+
+TEST_F(SurfacePhysicsIntegrationDavisTest, transmit)
+{
+    reflectivity_ = 0;
+
+    std::vector<RealTurn> angles{RealTurn{0}, 30 * degree, 60 * degree};
+
+    SurfaceTestResults expected;
+    expected.num_reflected = {0, 0, 0};
+    expected.num_refracted = {100, 100, 100};
+    expected.num_absorbed = {0, 0, 0};
+
+    this->reference_run(angles, expected);
+}
+
+TEST_F(SurfacePhysicsIntegrationDavisTest, detect)
+{
+    reflectivity_ = 0;
+    efficiency_ = 1;
+
+    std::vector<RealTurn> angles{RealTurn{0}, 30 * degree, 60 * degree};
+
+    // Detected photons are transmitted without change
+    SurfaceTestResults expected;
+    expected.num_reflected = {0, 0, 0};
+    expected.num_refracted = {100, 100, 100};
+    expected.num_absorbed = {0, 0, 0};
+
+    this->reference_run(angles, expected);
+}
+
+TEST_F(SurfacePhysicsIntegrationDavisTest, absorb)
+{
+    reflectivity_ = 0;
+    has_transmission_ = false;
+
+    std::vector<RealTurn> angles{RealTurn{0}, 30 * degree, 60 * degree};
+
+    SurfaceTestResults expected;
+    expected.num_reflected = {0, 0, 0};
+    expected.num_refracted = {0, 0, 0};
+    expected.num_absorbed = {100, 100, 100};
 
     this->reference_run(angles, expected);
 }

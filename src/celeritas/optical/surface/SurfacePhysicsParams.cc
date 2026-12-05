@@ -11,6 +11,7 @@
 #include "celeritas/inp/OpticalPhysics.hh"
 #include "celeritas/phys/SurfacePhysicsMapBuilder.hh"
 
+#include "model/DavisInteractionModel.hh"
 #include "model/DielectricInteractionModel.hh"
 #include "model/FresnelReflectivityModel.hh"
 #include "model/GaussianRoughnessModel.hh"
@@ -139,12 +140,6 @@ auto SurfacePhysicsParams::build_models(
 {
     SurfaceStepModels step_models;
 
-    // TODO: DAVIS model (tables are imported but not yet used)
-    if (!input.interaction.davis.empty())
-    {
-        CELER_NOT_IMPLEMENTED("DAVIS surface interaction model");
-    }
-
     for (auto step : range(SurfacePhysicsOrder::size_))
     {
         // Build models
@@ -171,6 +166,8 @@ auto SurfacePhysicsParams::build_models(
                     input.interaction.trivial);
                 build_model.build<OnlyReflectionModel>(
                     input.interaction.only_reflection);
+                build_model.build<DavisInteractionModel>(
+                    input.interaction.davis, input.interaction.davis_tables);
                 break;
             default:
                 CELER_ASSERT_UNREACHABLE();
