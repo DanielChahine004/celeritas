@@ -1,0 +1,185 @@
+//------------------------------- -*- C++ -*- -------------------------------//
+// Copyright Celeritas contributors: see top-level COPYRIGHT file for details
+// SPDX-License-Identifier: (Apache-2.0 OR MIT)
+//---------------------------------------------------------------------------//
+//! \file celeritas/optical/LookupTableInteractionModel.test.cc
+//---------------------------------------------------------------------------//
+#include "celeritas/optical/surface/model/LookupTableInteractionModel.hh"
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "corecel/Assert.hh"
+#include "celeritas/Constants.hh"
+
+#include "celeritas_test.hh"
+
+namespace celeritas
+{
+namespace optical
+{
+namespace test
+{
+//---------------------------------------------------------------------------//
+
+class LookupTableInteractionModelTest : public ::celeritas::test::Test
+{
+  protected:
+    using AngleBin = inp::SurfaceLookupTable::AngleBin;
+    using VecTable = LookupTableInteractionModel::VecTable;
+    using LayerMap = std::map<PhysSurfaceId, inp::LookupTableInteraction>;
+
+    //! Build a valid table with two bins, optionally with transmission
+    static inp::SurfaceLookupTable make_table(bool transmission = true)
+    {
+        constexpr double pi_2 = static_cast<double>(constants::pi) / 2;
+        inp::SurfaceLookupTable table;
+        table.label = "test_table";
+        table.incidence_angle = {0.0, 0.3, pi_2};
+        table.reflectivity = {0.25, 0.75};
+        table.reflection
+            = {AngleBin{{0.f, 0.5f}}, AngleBin{{0.f, 0.6f}, {1.f, 0.7f}}};
+        if (transmission)
+        {
+            table.transmission = {AngleBin{{0.f, 2.5f}}, AngleBin{{0.f, 2.6f}}};
+        }
+        return table;
+    }
+
+    //! Surfaces 0 and 3 use the given table
+    static LayerMap make_layers(unsigned int table = 0)
+    {
+        inp::LookupTableInteraction input;
+        input.table = LookupTableId{table};
+        return {{PhysSurfaceId{0}, input}, {PhysSurfaceId{3}, input}};
+    }
+
+    //! Construct the model and return the error message (empty if none)
+    static std::string build_error(VecTable const& tables,
+                                   LayerMap const& layers = make_layers())
+    {
+        try
+        {
+            LookupTableInteractionModel model(
+                SurfaceModelId{0}, layers, tables);
+        }
+        catch (RuntimeError const& e)
+        {
+            return e.details().what;
+        }
+        return {};
+    }
+
+    //! Check that the message contains the substring (and the table label)
+    static void expect_message(std::string const& msg, std::string const& sub)
+    {
+        EXPECT_NE(std::string::npos, msg.find(sub)) << msg;
+    }
+
+    //! Expect an error from a table that the given function has changed
+    template<class F>
+    static void expect_table_error(std::string const& sub, F&& modify)
+    {
+        auto table = make_table();
+        modify(table);
+        auto const msg = build_error({table});
+        expect_message(msg, "'test_table'");
+        expect_message(msg, sub);
+    }
+};
+
+//---------------------------------------------------------------------------//
+// Surfaces sharing a table construct a model, and unused tables are ignored
+TEST_F(LookupTableInteractionModelTest, shared_tables)
+{
+    // The table that is not used by any surface is invalid
+    auto unused = make_table();
+    unused.incidence_angle.clear();
+    VecTable tables{make_table(), unused, make_table(false)};
+
+    auto layers = make_layers(0);
+    inp::LookupTableInteraction other;
+    other.table = LookupTableId{2};
+    other.efficiency.x = {1e-9, 1e-3};
+    other.efficiency.y = {0.5, 0.5};
+    layers.emplace(PhysSurfaceId{5}, other);
+
+    LookupTableInteractionModel model(SurfaceModelId{0}, layers, tables);
+    EXPECT_EQ(3, model.get_surfaces().size());
+    EXPECT_EQ(std::string{"interaction-lookup-table"}, model.label());
+}
+
+//---------------------------------------------------------------------------//
+TEST_F(LookupTableInteractionModelTest, valid)
+{
+    EXPECT_EQ("", build_error({make_table()}));
+    EXPECT_EQ("", build_error({make_table(false)}));
+}
+
+//---------------------------------------------------------------------------//
+// Table IDs must be valid and refer to an existing table
+TEST_F(LookupTableInteractionModelTest, invalid_table_id)
+{
+    VecTable tables{make_table()};
+    expect_message(build_error(tables, make_layers(1)),
+                   "invalid look-up table");
+
+    LayerMap layers{{PhysSurfaceId{0}, inp::LookupTableInteraction{}}};
+    expect_message(build_error(tables, layers), "invalid look-up table");
+}
+
+//---------------------------------------------------------------------------//
+// Incidence angle edges
+TEST_F(LookupTableInteractionModelTest, invalid_edges)
+{
+    expect_table_error("at least two", [](auto& t) {
+        t.reflectivity.clear();
+        t.reflection.clear();
+        t.transmission.clear();
+        t.incidence_angle = {0.0};
+    });
+    expect_table_error("bin edges (expected",
+                       [](auto& t) { t.incidence_angle.push_back(1.6); });
+    expect_table_error("strictly increasing",
+                       [](auto& t) { t.incidence_angle[1] = 0.0; });
+    expect_table_error("strictly increasing",
+                       [](auto& t) { t.incidence_angle[1] = 1.7; });
+    expect_table_error("from 0 to pi/2",
+                       [](auto& t) { t.incidence_angle.front() = 0.1; });
+    expect_table_error("from 0 to pi/2",
+                       [](auto& t) { t.incidence_angle.back() = 1.0; });
+}
+
+//---------------------------------------------------------------------------//
+// Reflection, transmission, and reflectivity data
+TEST_F(LookupTableInteractionModelTest, invalid_data)
+{
+    expect_table_error("reflection bins",
+                       [](auto& t) { t.reflection.pop_back(); });
+    expect_table_error("transmission bins",
+                       [](auto& t) { t.transmission.pop_back(); });
+    expect_table_error("unit interval",
+                       [](auto& t) { t.reflectivity[1] = 1.5; });
+    expect_table_error("unit interval",
+                       [](auto& t) { t.reflectivity[0] = -0.1; });
+    expect_table_error("empty reflection bin 1",
+                       [](auto& t) { t.reflection[1].clear(); });
+    expect_table_error("empty transmission bin 0",
+                       [](auto& t) { t.transmission[0].clear(); });
+}
+
+//---------------------------------------------------------------------------//
+// Efficiency must be a probability
+TEST_F(LookupTableInteractionModelTest, invalid_efficiency)
+{
+    auto layers = make_layers();
+    layers.begin()->second.efficiency.x = {1e-9, 1e-3};
+    layers.begin()->second.efficiency.y = {0.5, 1.5};
+    expect_message(build_error({make_table()}, layers), "unit interval");
+}
+
+//---------------------------------------------------------------------------//
+}  // namespace test
+}  // namespace optical
+}  // namespace celeritas
