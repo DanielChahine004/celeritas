@@ -104,8 +104,8 @@ class DavisInteractor
         DataRef data;
 
         // Build and sample the interactor for a track
-        inline CELER_FUNCTION SurfaceInteraction
-        operator()(CoreTrackView const&) const;
+        inline CELER_FUNCTION SurfaceInteraction operator()(
+            CoreTrackView const&) const;
     };
 
   public:
@@ -139,12 +139,11 @@ class DavisInteractor
                                                real_type elevation) const;
 
     // Mirror the polarization for a reflected photon
-    inline CELER_FUNCTION Real3
-    reflect_polarization(Real3 const& new_dir) const;
+    inline CELER_FUNCTION Real3 reflect_polarization(
+        Real3 const& new_dir) const;
 
     // Rotate the polarization with the direction for a transmitted photon
-    inline CELER_FUNCTION Real3
-    rotate_polarization(Real3 const& new_dir) const;
+    inline CELER_FUNCTION Real3 rotate_polarization(Real3 const& new_dir) const;
 };
 
 //---------------------------------------------------------------------------//
@@ -153,12 +152,12 @@ class DavisInteractor
 /*!
  * Create an interactor and sample it for the given track.
  */
-CELER_FUNCTION SurfaceInteraction
-DavisInteractor::Executor::operator()(CoreTrackView const& track) const
+CELER_FUNCTION SurfaceInteraction DavisInteractor::Executor::operator()(
+    CoreTrackView const& track) const
 {
     auto s_phys = track.surface_physics();
-    auto sub_model_id = s_phys.interface(SurfacePhysicsOrder::interaction)
-                            .internal_surface_id();
+    auto sub_model_id
+        = s_phys.interface(SurfacePhysicsOrder::interaction).internal_surface_id();
     CELER_ASSERT(sub_model_id < data.surfaces.size());
 
     DavisSurfaceRecord const& surface = data.surfaces[sub_model_id];
@@ -210,12 +209,11 @@ CELER_FUNCTION DavisInteractor::DavisInteractor(DataRef const& data,
  * Sample the interaction.
  */
 template<class Engine>
-CELER_FUNCTION SurfaceInteraction DavisInteractor::operator()(
-    Engine& rng) const
+CELER_FUNCTION SurfaceInteraction DavisInteractor::operator()(Engine& rng) const
 {
     // Select the degree bin from the incidence angle
-    real_type cos_inc = clamp(
-        -dot_product(dir_, normal_), real_type{0}, real_type{1});
+    real_type cos_inc
+        = clamp(-dot_product(dir_, normal_), real_type{0}, real_type{1});
     real_type theta_deg = std::acos(cos_inc) * (180 / constants::pi);
     size_type bin
         = min<size_type>(static_cast<size_type>(std::floor(theta_deg)),
@@ -318,8 +316,8 @@ CELER_FUNCTION Real3 DavisInteractor::calc_direction(real_type azimuth,
  * Mirror the polarization in the plane that maps the old direction onto the
  * new one.
  */
-CELER_FUNCTION Real3
-DavisInteractor::reflect_polarization(Real3 const& new_dir) const
+CELER_FUNCTION Real3 DavisInteractor::reflect_polarization(
+    Real3 const& new_dir) const
 {
     Real3 const diff = new_dir - dir_;
     real_type const diff_norm = norm(diff);
@@ -346,8 +344,8 @@ DavisInteractor::reflect_polarization(Real3 const& new_dir) const
  * transmitted photon unless both are tangent to the surface. In that case the
  * polarization is kept and made orthogonal to the new direction.
  */
-CELER_FUNCTION Real3
-DavisInteractor::rotate_polarization(Real3 const& new_dir) const
+CELER_FUNCTION Real3 DavisInteractor::rotate_polarization(
+    Real3 const& new_dir) const
 {
     real_type const denom = 1 + dot_product(dir_, new_dir);
     if (denom < sqrt_tol<real_type>)

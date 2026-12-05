@@ -105,8 +105,8 @@ struct DavisInteractionData
 
     //! Assign from another set of data
     template<Ownership W2, MemSpace M2>
-    DavisInteractionData<W, M>&
-    operator=(DavisInteractionData<W2, M2> const& other)
+    DavisInteractionData<W, M>& operator=(
+        DavisInteractionData<W2, M2> const& other)
     {
         CELER_EXPECT(other);
         surfaces = other.surfaces;

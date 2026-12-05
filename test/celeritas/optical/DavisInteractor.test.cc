@@ -71,8 +71,7 @@ class DavisInteractorTest : public ::celeritas::test::Test
         };
 
         DavisTableRecord record;
-        record.reflectivity
-            = build_reals.insert_back(refl.begin(), refl.end());
+        record.reflectivity = build_reals.insert_back(refl.begin(), refl.end());
         record.reflection = insert(reflection);
         record.transmission = insert(transmission);
 
@@ -218,8 +217,7 @@ TEST_F(DavisInteractorTest, direction)
         auto result = this->sample({0.5, 0.5}, Real3{0, 0, -1});
         EXPECT_SOFT_NEAR(el, elevation(result), tol);
         EXPECT_SOFT_EQ(1.0, norm(result.direction));
-        EXPECT_SOFT_NEAR(
-            0, dot_product(result.direction, Real3{1, 0, 0}), tol);
+        EXPECT_SOFT_NEAR(0, dot_product(result.direction, Real3{1, 0, 0}), tol);
         EXPECT_SOFT_NEAR(s, std::fabs(result.direction[1]), tol);
     }
 }
@@ -342,23 +340,18 @@ TEST_F(DavisInteractorTest, efficiency)
     EXPECT_EQ(Action::refracted, this->sample({0.5, 0.5}, dir, 0).action);
 
     // Efficiency 1: always detected (transmitted without change)
-    EXPECT_EQ(Action::transmitted,
-              this->sample({0.5, 0.999}, dir, 1).action);
+    EXPECT_EQ(Action::transmitted, this->sample({0.5, 0.999}, dir, 1).action);
 
     // Efficiency 0.5: Bernoulli draw
-    EXPECT_EQ(Action::transmitted,
-              this->sample({0.5, 0.25}, dir, 0.5).action);
-    EXPECT_EQ(Action::absorbed,
-              this->sample({0.5, 0.75}, dir, 0.5).action);
+    EXPECT_EQ(Action::transmitted, this->sample({0.5, 0.25}, dir, 0.5).action);
+    EXPECT_EQ(Action::absorbed, this->sample({0.5, 0.75}, dir, 0.5).action);
 
     // No transmission and no efficiency: absorbed
     this->build(0, refl);
     EXPECT_EQ(Action::absorbed, this->sample({0.5, 0.5}, dir, 0).action);
     // No transmission and efficiency: detected or absorbed
-    EXPECT_EQ(Action::transmitted,
-              this->sample({0.5, 0.25}, dir, 0.5).action);
-    EXPECT_EQ(Action::absorbed,
-              this->sample({0.5, 0.75}, dir, 0.5).action);
+    EXPECT_EQ(Action::transmitted, this->sample({0.5, 0.25}, dir, 0.5).action);
+    EXPECT_EQ(Action::absorbed, this->sample({0.5, 0.75}, dir, 0.5).action);
 
     // Reflection always takes precedence
     this->build(1, refl);

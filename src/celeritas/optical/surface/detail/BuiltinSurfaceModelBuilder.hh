@@ -82,10 +82,9 @@ void BuiltinSurfaceModelBuilder::build(
 {
     if (!layer_map.empty())
     {
-        models_.push_back(std::make_shared<M>(
-            SurfaceModelId(models_.size()),
-            layer_map,
-            std::forward<Args>(args)...));
+        models_.push_back(std::make_shared<M>(SurfaceModelId(models_.size()),
+                                              layer_map,
+                                              std::forward<Args>(args)...));
         num_surf_ += layer_map.size();
     }
 }

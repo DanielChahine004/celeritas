@@ -31,9 +31,9 @@ namespace
  * Consecutive identical blocks (placeholders filled by the table builder) are
  * stored once.
  */
-ItemRange<ItemRange<DavisAngles>>
-insert_blocks(std::vector<inp::DavisLookupTable::AngleBin> const& bins,
-              HostVal<DavisInteractionData>& data)
+ItemRange<ItemRange<DavisAngles>> insert_blocks(
+    std::vector<inp::DavisLookupTable::AngleBin> const& bins,
+    HostVal<DavisInteractionData>& data)
 {
     auto build_blocks = CollectionBuilder{&data.blocks};
     auto build_angles = CollectionBuilder{&data.angles};
@@ -43,8 +43,8 @@ insert_blocks(std::vector<inp::DavisLookupTable::AngleBin> const& bins,
     for (auto i : range(bins.size()))
     {
         CELER_VALIDATE(!bins[i].empty(),
-                       << "DAVIS table has an empty block of angles at "
-                       << i << " degrees");
+                       << "DAVIS table has an empty block of angles at " << i
+                       << " degrees");
         if (i > 0 && bins[i] == bins[i - 1])
         {
             ranges.push_back(ranges.back());
@@ -67,11 +67,10 @@ void validate_table(DavisFinish finish, inp::DavisLookupTable const& table)
     CELER_VALIDATE(table && table.reflectivity.size() == 90,
                    << "invalid DAVIS table for finish '" << to_cstring(finish)
                    << "': expected 90 entries per degree");
-    CELER_VALIDATE(
-        std::all_of(table.reflectivity.begin(),
-                    table.reflectivity.end(),
-                    [](double r) { return 0 <= r && r <= 1; }),
-        << "DAVIS reflectivity should be within the unit interval");
+    CELER_VALIDATE(std::all_of(table.reflectivity.begin(),
+                               table.reflectivity.end(),
+                               [](double r) { return 0 <= r && r <= 1; }),
+                   << "DAVIS reflectivity should be within the unit interval");
 }
 
 //---------------------------------------------------------------------------//
@@ -134,9 +133,8 @@ DavisInteractionModel::DavisInteractionModel(
     surfaces_.reserve(layer_map.size());
     for (auto const& [surface, input] : layer_map)
     {
-        CELER_VALIDATE(input,
-                       << "DAVIS surface " << surface.get()
-                       << " has no finish");
+        CELER_VALIDATE(
+            input, << "DAVIS surface " << surface.get() << " has no finish");
         surfaces_.push_back(surface);
 
         auto iter = table_ids.find(input.finish);

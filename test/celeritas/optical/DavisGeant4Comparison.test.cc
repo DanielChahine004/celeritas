@@ -66,9 +66,9 @@ std::vector<FinishInfo> const& finishes()
 }
 
 //! Mirror of the (anonymous-namespace) insert_blocks in DavisInteractionModel
-ItemRange<ItemRange<DavisAngles>>
-insert_blocks(std::vector<inp::DavisLookupTable::AngleBin> const& bins,
-              HostVal<DavisInteractionData>& data)
+ItemRange<ItemRange<DavisAngles>> insert_blocks(
+    std::vector<inp::DavisLookupTable::AngleBin> const& bins,
+    HostVal<DavisInteractionData>& data)
 {
     auto build_blocks = CollectionBuilder{&data.blocks};
     auto build_angles = CollectionBuilder{&data.angles};
@@ -206,8 +206,8 @@ TEST(DavisGeant4Comparison, sample)
                     v_pol += std::fabs(norm(p) - 1) > 1e-6;
                     v_orth += std::fabs(dot_product(d, p)) > 1e-6;
                     double const el
-                        = std::acos(std::clamp<double>(-d[2], -1, 1))
-                          * 180 / pi;
+                        = std::acos(std::clamp<double>(-d[2], -1, 1)) * 180
+                          / pi;
                     double const az = std::atan2(-d[1], d[0]) * 180 / pi;
                     bool const reflected = res.action == Action::reflected;
                     (reflected ? n_refl : n_trans)++;

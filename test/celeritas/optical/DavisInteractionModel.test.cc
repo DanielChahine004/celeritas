@@ -30,8 +30,8 @@ class DavisInteractionModelTest : public ::celeritas::test::Test
     static constexpr size_type num_bins = 90;
 
     //! Build a table where the entry at "change" and later have a new block
-    static inp::DavisLookupTable
-    make_table(size_type change = num_bins, bool transmission = true)
+    static inp::DavisLookupTable make_table(size_type change = num_bins,
+                                            bool transmission = true)
     {
         AngleBin const first{{0.f, 0.5f}};
         AngleBin const second{{0.f, 0.6f}, {1.f, 0.7f}};
