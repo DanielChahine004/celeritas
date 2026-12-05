@@ -46,7 +46,7 @@ class DavisInteractionModel : public SurfaceModel
     VecSurfaceLayer const& get_surfaces() const final { return surfaces_; }
 
     //! Access the model data on the host
-    NativeCRef<DavisInteractionData> const& host_ref() const
+    HostCRef<DavisInteractionData> const& host_ref() const
     {
         return data_.host_ref();
     }

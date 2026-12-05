@@ -141,7 +141,8 @@ TEST_F(DavisInteractorTest, angle_bins)
     auto check = [&](double degrees, size_type expected_bin) {
         auto result = this->sample({0.5, 0.5}, this->incident(degrees));
         EXPECT_EQ(Action::reflected, result.action) << degrees;
-        EXPECT_SOFT_NEAR((expected_bin + 1) * 0.01, elevation(result), tol)
+        EXPECT_SOFT_NEAR(
+            real_type((expected_bin + 1) * 0.01), elevation(result), tol)
             << degrees;
     };
     check(0.5, 0);
@@ -256,9 +257,9 @@ TEST_F(DavisInteractorTest, polarization)
                 EXPECT_SOFT_EQ(1.0, norm(result.direction));
                 EXPECT_SOFT_EQ(1.0, norm(result.polarization));
                 EXPECT_SOFT_NEAR(
-                    0.0,
+                    real_type{0},
                     dot_product(result.direction, result.polarization),
-                    1e-6);
+                    real_type(1e-6));
             }
         }
     }
