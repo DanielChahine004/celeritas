@@ -35,7 +35,7 @@ class DavisInteractorTest : public ::celeritas::test::Test
     static constexpr size_type num_bins = 90;
 
     //! Tolerance for angles that are stored in single precision
-    static constexpr double tol = 1e-4;
+    static constexpr real_type tol = 1e-4;
 
     //! Build a table with the same reflectivity and blocks for every degree
     void build(real_type refl,
@@ -310,8 +310,8 @@ TEST_F(DavisInteractorTest, transmission_undeflected)
 
     auto result = this->sample({0.5, 0.5}, dir, pol, 0);
     ASSERT_EQ(Action::refracted, result.action);
-    EXPECT_VEC_NEAR(dir, result.direction, 1e-6);
-    EXPECT_VEC_NEAR(pol, result.polarization, 1e-6);
+    EXPECT_VEC_NEAR(dir, result.direction, real_type(1e-6));
+    EXPECT_VEC_NEAR(pol, result.polarization, real_type(1e-6));
 }
 
 //---------------------------------------------------------------------------//
