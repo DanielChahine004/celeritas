@@ -86,7 +86,9 @@ class DavisInteractorTest : public ::celeritas::test::Test
     static Real3 incident(double degrees)
     {
         double const theta = degrees * pi / 180;
-        return {std::sin(theta), 0, -std::cos(theta)};
+        return {static_cast<real_type>(std::sin(theta)),
+                0,
+                -static_cast<real_type>(std::cos(theta))};
     }
 
     //! Sample with the given random number sequence
@@ -94,13 +96,24 @@ class DavisInteractorTest : public ::celeritas::test::Test
                               Real3 const& dir,
                               real_type efficiency = 0) const
     {
+        Real3 const pol = make_unit_vector(
+            Real3{real_type{0.3}, 1, real_type{0.2} * dir[0]});
+        return this->sample(
+            seq, dir, make_unit_vector(make_orthogonal(pol, dir)), efficiency);
+    }
+
+    //! Sample with the given incident polarization
+    SurfaceInteraction sample(std::vector<double> const& seq,
+                              Real3 const& dir,
+                              Real3 const& pol,
+                              real_type efficiency) const
+    {
         Real3 const normal{0, 0, 1};
-        Real3 const pol = make_unit_vector(Real3{0.3, 1, 0.2 * dir[0]});
-        Real3 const e = make_unit_vector(make_orthogonal(pol, dir));
         auto const& ref = data_.host_ref();
         SequenceEngine rng = SequenceEngine::from_reals(make_span(seq));
         return DavisInteractor{
-            ref, ref.tables[DavisTableId{0}], efficiency, dir, e, normal}(rng);
+            ref, ref.tables[DavisTableId{0}], efficiency, dir, pol, normal}(
+            rng);
     }
 
     static float flt(double v) { return static_cast<float>(v); }
@@ -171,8 +184,8 @@ TEST_F(DavisInteractorTest, direction)
 {
     double const el = pi / 4;
     Real3 const dir = this->incident(30);
-    double const c = std::cos(el);
-    double const s = std::sin(el);
+    real_type const c = static_cast<real_type>(std::cos(el));
+    real_type const s = static_cast<real_type>(std::sin(el));
 
     // Incident (sin30, 0, -cos30): s = n x d = +y, t = s x n = +x
     this->build(1, Block{{0.f, flt(el)}});
@@ -249,6 +262,55 @@ TEST_F(DavisInteractorTest, polarization)
             }
         }
     }
+}
+
+//---------------------------------------------------------------------------//
+// Reflection mirrors the polarization, transmission rotates it
+TEST_F(DavisInteractorTest, polarization_values)
+{
+    // Incident at 30 degrees in the x-z plane: the in-plane perpendicular
+    // vector is p = (sqrt(3)/2, 0, 1/2) and the out-of-plane one is y
+    real_type const sqrt3 = static_cast<real_type>(std::sqrt(3.0));
+    Real3 const dir = this->incident(30);
+    Real3 const pol{real_type{0.6} * sqrt3 / 2, real_type{0.8}, real_type{0.3}};
+    ASSERT_NEAR(0.0, dot_product(dir, pol), 1e-6);
+
+    real_type const a = static_cast<real_type>(0.6 * std::sqrt(0.5));
+
+    // Reflection to (1/sqrt2, 0, 1/sqrt2): the mirror flips the component
+    // out of the plane
+    this->build(1, Block{{0.f, flt(pi / 4)}});
+    {
+        auto result = this->sample({0.5, 0.5}, dir, pol, 0);
+        ASSERT_EQ(Action::reflected, result.action);
+        EXPECT_VEC_NEAR((Real3{-a, -0.8, a}), result.polarization, tol);
+    }
+
+    // Transmission to (1/sqrt2, 0, -1/sqrt2): rotation by -15 degrees about
+    // y keeps the out-of-plane component
+    this->build(0, Block{{0.f, 0.5f}}, Block{{0.f, flt(3 * pi / 4)}});
+    {
+        auto result = this->sample({0.5, 0.5}, dir, pol, 0);
+        ASSERT_EQ(Action::refracted, result.action);
+        EXPECT_VEC_NEAR((Real3{a, 0.8, a}), result.polarization, tol);
+    }
+}
+
+//---------------------------------------------------------------------------//
+// An undeflected transmitted photon keeps its polarization
+TEST_F(DavisInteractorTest, transmission_undeflected)
+{
+    // Elevation 150 degrees from the normal at azimuth zero is the incident
+    // direction at 30 degrees
+    this->build(0, Block{{0.f, 0.5f}}, Block{{0.f, flt(5 * pi / 6)}});
+    Real3 const dir = this->incident(30);
+    real_type const sqrt3 = static_cast<real_type>(std::sqrt(3.0));
+    Real3 const pol{real_type{0.6} * sqrt3 / 2, real_type{0.8}, real_type{0.3}};
+
+    auto result = this->sample({0.5, 0.5}, dir, pol, 0);
+    ASSERT_EQ(Action::refracted, result.action);
+    EXPECT_VEC_NEAR(dir, result.direction, 1e-6);
+    EXPECT_VEC_NEAR(pol, result.polarization, 1e-6);
 }
 
 //---------------------------------------------------------------------------//

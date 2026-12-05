@@ -77,7 +77,8 @@ class DavisTableBuilderTest : public ::celeritas::test::Test
 
     inp::DavisLookupTable build(DavisFinish finish) const
     {
-        return build_davis_table(finish, make_span(lut), make_span(refl), pairs);
+        return build_davis_table(
+            finish, make_span(lut), make_span(refl), pairs);
     }
 
     std::vector<float> lut;

@@ -168,7 +168,9 @@ TEST(DavisGeant4Comparison, sample)
                 dump << std::setprecision(10);
 
                 double const theta = theta_deg * pi / 180;
-                Real3 const dir{std::sin(theta), 0, std::cos(theta)};
+                Real3 const dir{static_cast<real_type>(std::sin(theta)),
+                                0,
+                                static_cast<real_type>(std::cos(theta))};
                 Real3 const normal{0, 0, -1};
                 size_type n_refl = 0, n_trans = 0, n_abs = 0, n_det = 0;
                 size_type v_dir = 0, v_pol = 0, v_orth = 0;
@@ -184,7 +186,7 @@ TEST(DavisGeant4Comparison, sample)
                     }
                     auto res = DavisInteractor{ref,
                                                ref.tables[DavisTableId{0}],
-                                               eff,
+                                               static_cast<real_type>(eff),
                                                dir,
                                                pol,
                                                normal}(rng);

@@ -57,6 +57,56 @@ extract_block(Span<float const> block, bool is_transmission)
 }
 
 //---------------------------------------------------------------------------//
+/*!
+ * Check a reflection block and return it, or raise a validation error.
+ */
+inp::DavisLookupTable::AngleBin
+reflection_block(Span<float const> block_data, size_type block)
+{
+    auto bin = extract_block(block_data, false);
+    CELER_VALIDATE(!bin.empty(),
+                   << "DAVIS reflection block " << block << " is empty");
+    for (auto const& angles : bin)
+    {
+        CELER_VALIDATE(std::cos(angles[1]) > 0,
+                       << "DAVIS reflection block " << block
+                       << " has a direction below the surface");
+    }
+    return bin;
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Fill empty transmission bins with the nearest lower angle.
+ *
+ * Return false (leaving the input unchanged) if no bin has data, i.e. the
+ * finish does not transmit.
+ */
+bool fill_transmission(std::vector<inp::DavisLookupTable::AngleBin>& trans)
+{
+    bool const any_trans
+        = std::any_of(trans.begin(), trans.end(), [](auto const& bin) {
+              return !bin.empty();
+          });
+    if (!any_trans)
+    {
+        return false;
+    }
+    for (size_type i = 0; i < trans.size(); ++i)
+    {
+        if (trans[i].empty())
+        {
+            CELER_VALIDATE(i > 0 && !trans[i - 1].empty(),
+                           << "DAVIS transmission data are missing at "
+                              "low incidence angle "
+                           << i << " deg");
+            trans[i] = trans[i - 1];
+        }
+    }
+    return true;
+}
+
+//---------------------------------------------------------------------------//
 }  // namespace
 
 //---------------------------------------------------------------------------//
@@ -141,35 +191,14 @@ inp::DavisLookupTable build_davis_table(DavisFinish finish,
         }
         CELER_ASSERT(block < num_section_blocks);
 
-        auto refl_bin = extract_block(get_block(block), false);
-        CELER_VALIDATE(!refl_bin.empty(),
-                       << "DAVIS reflection block " << block << " is empty");
-        for (auto const& angles : refl_bin)
-        {
-            CELER_VALIDATE(std::cos(angles[1]) > 0,
-                           << "DAVIS reflection block " << block
-                           << " has a direction below the surface");
-        }
-        result.reflection.push_back(std::move(refl_bin));
+        result.reflection.push_back(
+            reflection_block(get_block(block), block));
         trans.push_back(
             extract_block(get_block(num_section_blocks + block), true));
     }
 
-    bool const any_trans = std::any_of(
-        trans.begin(), trans.end(), [](auto const& bin) { return !bin.empty(); });
-    if (any_trans)
+    if (fill_transmission(trans))
     {
-        for (size_type i = 0; i < num_angles; ++i)
-        {
-            if (trans[i].empty())
-            {
-                CELER_VALIDATE(i > 0 && !trans[i - 1].empty(),
-                               << "DAVIS transmission data are missing at "
-                                  "low incidence angle "
-                               << i << " deg");
-                trans[i] = trans[i - 1];
-            }
-        }
         result.transmission = std::move(trans);
     }
 

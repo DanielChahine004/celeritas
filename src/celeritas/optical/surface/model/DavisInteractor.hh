@@ -3,15 +3,16 @@
 // SPDX-License-Identifier: (Apache-2.0 OR MIT)
 //---------------------------------------------------------------------------//
 //! \file celeritas/optical/surface/model/DavisInteractor.hh
+//! \sa test/celeritas/optical/DavisInteractor.test.cc
 //---------------------------------------------------------------------------//
 #pragma once
 
 #include <cmath>
-#include <limits>
 
 #include "corecel/math/Algorithms.hh"
 #include "corecel/math/ArrayOperators.hh"
 #include "corecel/math/ArrayUtils.hh"
+#include "corecel/math/SoftEqual.hh"
 #include "corecel/random/distribution/BernoulliDistribution.hh"
 #include "corecel/random/distribution/GenerateCanonical.hh"
 #include "celeritas/Constants.hh"
@@ -54,11 +55,19 @@ namespace optical
  *     \f$ \mathbf{d}' = \sin\epsilon\cos\alpha\,\mathbf{t}
  *     + \sin\epsilon\sin\alpha\,\mathbf{s} + \cos\epsilon\,\mathbf{n} \f$
  *     for azimuth \f$ \alpha \f$ and elevation \f$ \epsilon \f$.
- *  6. The polarization is mirrored in the plane that maps \f$ \mathbf{d} \f$
- *     onto \f$ \mathbf{d}' \f$: \f$ \mathbf{e}' = -\mathbf{e}
- *     + 2 (\mathbf{e} \cdot \mathbf{f}) \mathbf{f} \f$ with \f$ \mathbf{f} \f$
- *     the unit vector along \f$ \mathbf{d}' - \mathbf{d} \f$. It is unchanged
- *     if \f$ \mathbf{d}' = \mathbf{d} \f$.
+ *  6. For a reflected photon (\f$ \cos\epsilon > 0 \f$), the polarization
+ *     is mirrored in the plane that maps \f$ \mathbf{d} \f$ onto
+ *     \f$ \mathbf{d}' \f$: \f$ \mathbf{e}' = -\mathbf{e}
+ *     + 2 (\mathbf{e} \cdot \mathbf{f}) \mathbf{f} \f$ with
+ *     \f$ \mathbf{f} \f$ the unit vector along
+ *     \f$ \mathbf{d}' - \mathbf{d} \f$. For a transmitted photon, the
+ *     polarization is rotated with the direction about the axis
+ *     \f$ \mathbf{d} \times \mathbf{d}' \f$ (parallel transport):
+ *     \f$ \mathbf{e}' = \mathbf{e} - \frac{\mathbf{e} \cdot
+ *     \mathbf{d}'}{1 + \mathbf{d} \cdot \mathbf{d}'}
+ *     (\mathbf{d} + \mathbf{d}') \f$. This is the identity for an
+ *     undeflected photon and leaves the component perpendicular to the plane
+ *     of \f$ \mathbf{d} \f$ and \f$ \mathbf{d}' \f$ unchanged.
  *  7. The result is a reflection if \f$ \cos\epsilon > 0 \f$ (the photon
  *     stays in the incident volume) and a refraction otherwise.
  *
@@ -72,7 +81,9 @@ namespace optical
  *    with block \f$ 91 + a \f$).
  *  - Incidence below one degree uses the tables (Geant4 returns exact
  *    retro-reflection or straight-through transmission).
- *  - The reflected polarization is mirrored rather than left unchanged.
+ *  - The reflected polarization is mirrored rather than left unchanged, and
+ *    the transmitted polarization is rotated with the direction (Geant4
+ *    mirrors the polarization for transmission as well).
  *  - A detector finish with zero efficiency absorbs the photon (Geant4 loops
  *    forever).
  *  - Placeholder blocks and (0, 0) padding are removed on import, so no
@@ -122,6 +133,18 @@ class DavisInteractor
     template<class Engine>
     inline CELER_FUNCTION SurfaceInteraction sample_angles(
         ItemRange<DavisAngles> const& block, Engine&) const;
+
+    // Calculate the new direction from azimuth and elevation
+    inline CELER_FUNCTION Real3 calc_direction(real_type azimuth,
+                                               real_type elevation) const;
+
+    // Mirror the polarization for a reflected photon
+    inline CELER_FUNCTION Real3
+    reflect_polarization(Real3 const& new_dir) const;
+
+    // Rotate the polarization with the direction for a transmitted photon
+    inline CELER_FUNCTION Real3
+    rotate_polarization(Real3 const& new_dir) const;
 };
 
 //---------------------------------------------------------------------------//
@@ -234,13 +257,32 @@ CELER_FUNCTION SurfaceInteraction DavisInteractor::sample_angles(
         static_cast<size_type>(generate_canonical(rng) * num_pairs),
         num_pairs - 1);
     DavisAngles const& angles = data_.angles[block][index];
-    real_type azimuth = angles[0];
-    real_type elevation = angles[1];
+    real_type const azimuth = angles[0];
+    real_type const elevation = angles[1];
 
-    // Build the local frame: s is the in-plane perpendicular direction
+    Real3 const new_dir = this->calc_direction(azimuth, elevation);
+    bool const is_reflected = std::cos(elevation) > 0;
+
+    SurfaceInteraction result;
+    result.action = is_reflected ? SurfaceInteraction::Action::reflected
+                                 : SurfaceInteraction::Action::refracted;
+    result.direction = new_dir;
+    result.polarization = is_reflected ? this->reflect_polarization(new_dir)
+                                       : this->rotate_polarization(new_dir);
+    return result;
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Calculate the new direction from azimuth and elevation.
+ *
+ * The local frame has \em s as the in-plane perpendicular direction.
+ */
+CELER_FUNCTION Real3 DavisInteractor::calc_direction(real_type azimuth,
+                                                     real_type elevation) const
+{
     Real3 s = cross_product(normal_, dir_);
-    real_type s_norm = norm(s);
-    if (s_norm < real_type{1e-12})
+    if (norm(s) < sqrt_tol<real_type>)
     {
         // Normal incidence: any unit vector perpendicular to the normal
         size_type axis = 0;
@@ -258,7 +300,6 @@ CELER_FUNCTION SurfaceInteraction DavisInteractor::sample_angles(
     s = make_unit_vector(s);
     Real3 const t = cross_product(s, normal_);
 
-    // New direction
     real_type sin_el, cos_el, sin_az, cos_az;
     sincos(elevation, &sin_el, &cos_el);
     sincos(azimuth, &sin_az, &cos_az);
@@ -269,29 +310,57 @@ CELER_FUNCTION SurfaceInteraction DavisInteractor::sample_angles(
         new_dir[i] = sin_el * cos_az * t[i] + sin_el * sin_az * s[i]
                      + cos_el * normal_[i];
     }
-    new_dir = make_unit_vector(new_dir);
+    return make_unit_vector(new_dir);
+}
 
-    // Mirror the polarization in the plane that maps the old direction onto
-    // the new one
-    SurfaceInteraction result;
-    result.action = cos_el > 0 ? SurfaceInteraction::Action::reflected
-                               : SurfaceInteraction::Action::refracted;
-    result.direction = new_dir;
-    result.polarization = pol_;
-
-    Real3 diff = new_dir - dir_;
-    real_type diff_norm = norm(diff);
-    if (diff_norm > 100 * std::numeric_limits<real_type>::epsilon())
+//---------------------------------------------------------------------------//
+/*!
+ * Mirror the polarization in the plane that maps the old direction onto the
+ * new one.
+ */
+CELER_FUNCTION Real3
+DavisInteractor::reflect_polarization(Real3 const& new_dir) const
+{
+    Real3 const diff = new_dir - dir_;
+    real_type const diff_norm = norm(diff);
+    if (diff_norm == 0)
     {
-        Real3 const f = diff / diff_norm;
-        real_type const e_dot_f = dot_product(pol_, f);
-        for (size_type i = 0; i < 3; ++i)
-        {
-            result.polarization[i] = -pol_[i] + 2 * e_dot_f * f[i];
-        }
-        result.polarization = make_unit_vector(result.polarization);
+        return pol_;
     }
-    return result;
+    Real3 const f = diff / diff_norm;
+    real_type const e_dot_f = dot_product(pol_, f);
+    Real3 result;
+    for (size_type i = 0; i < 3; ++i)
+    {
+        result[i] = -pol_[i] + 2 * e_dot_f * f[i];
+    }
+    return make_unit_vector(result);
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Rotate the polarization with the direction (parallel transport).
+ *
+ * The rotation about \f$ \mathbf{d} \times \mathbf{d}' \f$ is singular if
+ * the new direction is opposite the old one, which is impossible for a
+ * transmitted photon unless both are tangent to the surface. In that case the
+ * polarization is kept and made orthogonal to the new direction.
+ */
+CELER_FUNCTION Real3
+DavisInteractor::rotate_polarization(Real3 const& new_dir) const
+{
+    real_type const denom = 1 + dot_product(dir_, new_dir);
+    if (denom < sqrt_tol<real_type>)
+    {
+        return make_unit_vector(make_orthogonal(pol_, new_dir));
+    }
+    real_type const coeff = dot_product(pol_, new_dir) / denom;
+    Real3 result;
+    for (size_type i = 0; i < 3; ++i)
+    {
+        result[i] = pol_[i] - coeff * (dir_[i] + new_dir[i]);
+    }
+    return make_unit_vector(result);
 }
 
 //---------------------------------------------------------------------------//

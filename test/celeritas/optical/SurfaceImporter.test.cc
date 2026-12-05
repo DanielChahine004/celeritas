@@ -441,7 +441,7 @@ TEST_F(DavisSurfaceImporterTest, import)
 
     auto const& surfaces = this->imported_data().optical_physics.surfaces;
     auto const& interaction = surfaces.interaction;
-    ASSERT_EQ(3, interaction.davis.size());
+    ASSERT_EQ(4, interaction.davis.size());
 
     // Each DAVIS surface is also covered by the other surface sub-steps
     EXPECT_EQ(interaction.davis.size() + 1, surfaces.roughness.polished.size());
@@ -470,7 +470,8 @@ TEST_F(DavisSurfaceImporterTest, import)
                                davis.efficiency.y);
         }
     }
-    EXPECT_EQ(2, num_polished);
+    // One surface has the type but not the model DAVIS
+    EXPECT_EQ(3, num_polished);
     EXPECT_EQ(1, num_detector);
     EXPECT_EQ(1, num_efficiency);
 

@@ -45,6 +45,12 @@ class DavisInteractionModel : public SurfaceModel
     //! Get the list of physical surfaces this model applies to
     VecSurfaceLayer const& get_surfaces() const final { return surfaces_; }
 
+    //! Access the model data on the host
+    NativeCRef<DavisInteractionData> const& host_ref() const
+    {
+        return data_.host_ref();
+    }
+
     // Execute the model with host data
     void step(CoreParams const&, CoreStateHost&) const final;
 

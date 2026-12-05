@@ -59,6 +59,59 @@ insert_blocks(std::vector<inp::DavisLookupTable::AngleBin> const& bins,
 }
 
 //---------------------------------------------------------------------------//
+/*!
+ * Check a table of a finish that is used by a surface.
+ */
+void validate_table(DavisFinish finish, inp::DavisLookupTable const& table)
+{
+    CELER_VALIDATE(table && table.reflectivity.size() == 90,
+                   << "invalid DAVIS table for finish '" << to_cstring(finish)
+                   << "': expected 90 entries per degree");
+    CELER_VALIDATE(
+        std::all_of(table.reflectivity.begin(),
+                    table.reflectivity.end(),
+                    [](double r) { return 0 <= r && r <= 1; }),
+        << "DAVIS reflectivity should be within the unit interval");
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Insert the reflectivity and angle blocks of a table.
+ */
+DavisTableRecord insert_table(inp::DavisLookupTable const& table,
+                              HostVal<DavisInteractionData>& data)
+{
+    DavisTableRecord record;
+    record.reflectivity = CollectionBuilder{&data.reals}.insert_back(
+        table.reflectivity.begin(), table.reflectivity.end());
+    record.reflection = insert_blocks(table.reflection, data);
+    if (table.has_transmission())
+    {
+        record.transmission = insert_blocks(table.transmission, data);
+    }
+    return record;
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Insert the detection efficiency grid, if any, of a surface.
+ */
+NonuniformGridRecord insert_efficiency(inp::Grid const& grid,
+                                       HostVal<DavisInteractionData>& data)
+{
+    if (!grid)
+    {
+        return {};
+    }
+    CELER_VALIDATE(std::all_of(grid.y.begin(),
+                               grid.y.end(),
+                               [](double y) { return 0 <= y && y <= 1; }),
+                   << "efficiency grid should all be with unit interval "
+                      "[0,1]");
+    return NonuniformGridBuilder{&data.reals}(grid);
+}
+
+//---------------------------------------------------------------------------//
 }  // namespace
 
 //---------------------------------------------------------------------------//
@@ -74,8 +127,6 @@ DavisInteractionModel::DavisInteractionModel(
     HostVal<DavisInteractionData> data;
     auto build_surfaces = CollectionBuilder{&data.surfaces};
     auto build_tables = CollectionBuilder{&data.tables};
-    auto build_reals = CollectionBuilder{&data.reals};
-    NonuniformGridBuilder build_grid{&data.reals};
 
     // Tables are only built for the finishes in use
     std::map<DavisFinish, DavisTableId> table_ids;
@@ -95,41 +146,15 @@ DavisInteractionModel::DavisInteractionModel(
             CELER_VALIDATE(table_iter != tables.end(),
                            << "no DAVIS table for finish '"
                            << to_cstring(input.finish) << "'");
-            inp::DavisLookupTable const& table = table_iter->second;
-            CELER_VALIDATE(
-                table && table.reflectivity.size() == 90,
-                << "invalid DAVIS table for finish '"
-                << to_cstring(input.finish)
-                << "': expected 90 entries per degree");
-            CELER_VALIDATE(
-                std::all_of(table.reflectivity.begin(),
-                            table.reflectivity.end(),
-                            [](double r) { return 0 <= r && r <= 1; }),
-                << "DAVIS reflectivity should be within the unit interval");
-
-            DavisTableRecord record;
-            record.reflectivity = build_reals.insert_back(
-                table.reflectivity.begin(), table.reflectivity.end());
-            record.reflection = insert_blocks(table.reflection, data);
-            if (table.has_transmission())
-            {
-                record.transmission = insert_blocks(table.transmission, data);
-            }
-            auto table_id = build_tables.push_back(record);
+            validate_table(input.finish, table_iter->second);
+            auto table_id = build_tables.push_back(
+                insert_table(table_iter->second, data));
             iter = table_ids.emplace(input.finish, table_id).first;
         }
 
         DavisSurfaceRecord record;
         record.table = iter->second;
-        if (input.efficiency)
-        {
-            CELER_VALIDATE(
-                std::all_of(input.efficiency.y.begin(),
-                            input.efficiency.y.end(),
-                            [](double y) { return 0 <= y && y <= 1; }),
-                << "efficiency grid should all be with unit interval [0,1]");
-            record.efficiency = build_grid(input.efficiency);
-        }
+        record.efficiency = insert_efficiency(input.efficiency, data);
         build_surfaces.push_back(record);
     }
 

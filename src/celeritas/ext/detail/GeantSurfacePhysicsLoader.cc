@@ -208,6 +208,32 @@ optical::DavisFinish to_davis_finish(G4OpticalSurfaceFinish value)
 
 //---------------------------------------------------------------------------//
 /*!
+ * Read the DAVIS look-up table of an optical surface from Geant4.
+ */
+inp::DavisLookupTable
+load_davis_table(G4OpticalSurface const& surf, optical::DavisFinish finish)
+{
+    constexpr int num_lut = 182 * 20000 * 2;
+    constexpr int num_refl = 90;
+
+    // Copy from double (G4's accessor) to float (the file's precision)
+    auto* g4surf = const_cast<G4OpticalSurface*>(&surf);
+    std::vector<float> lut(num_lut);
+    for (int i = 0; i < num_lut; ++i)
+    {
+        lut[i] = static_cast<float>(g4surf->GetAngularDistributionValueLUT(i));
+    }
+    std::vector<float> refl(num_refl);
+    for (int i = 0; i < num_refl; ++i)
+    {
+        refl[i] = static_cast<float>(g4surf->GetReflectivityLUTValue(i));
+    }
+    return optical::build_davis_table(
+        finish, make_span(lut), make_span(refl));
+}
+
+//---------------------------------------------------------------------------//
+/*!
  * Populate all \c ReflectionForm parameters for the Unified model.
  */
 inp::ReflectionForm load_unified_refl_form(
@@ -275,20 +301,15 @@ void GeantSurfacePhysicsLoader::operator()(SurfaceId sid)
     try
     {
         this->check_unimplemented_properties(helper);
-        switch (model)
+        if (surf.GetType() == G4ST::dielectric_LUTDAVIS)
         {
-            case G4OSM::glisur:
-                this->insert_glisur(helper);
-                break;
-            case G4OSM::unified:
-                this->insert_unified(helper);
-                break;
-            case G4OSM::DAVIS:
-                this->insert_davis(helper);
-                break;
-            default:
-                CELER_NOT_IMPLEMENTED(
-                    std::string{"Model "} + to_cstring(model));
+            // Geant4 selects the DAVIS routine by surface type, regardless
+            // of the model
+            this->insert_davis(helper);
+        }
+        else
+        {
+            this->insert_by_model(helper);
         }
     }
     catch (std::exception const& e)
@@ -350,6 +371,31 @@ void GeantSurfacePhysicsLoader::emplace(std::map<PhysSurfaceId, T>& m,
     auto result = m.emplace(current_surface_, std::forward<T>(value));
     // Duplicate surfaces are prohibited
     CELER_ASSERT(result.second);
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Insert a surface according to its optical surface model.
+ */
+void GeantSurfacePhysicsLoader::insert_by_model(
+    GeantSurfacePhysicsHelper const& helper)
+{
+    auto const model = helper.surface().GetModel();
+    switch (model)
+    {
+        case G4OSM::glisur:
+            this->insert_glisur(helper);
+            break;
+        case G4OSM::unified:
+            this->insert_unified(helper);
+            break;
+        case G4OSM::DAVIS:
+            // Rejected unless the surface type is also DAVIS
+            this->insert_davis(helper);
+            break;
+        default:
+            CELER_NOT_IMPLEMENTED(std::string{"Model "} + to_cstring(model));
+    }
 }
 
 //---------------------------------------------------------------------------//
@@ -481,25 +527,7 @@ void GeantSurfacePhysicsLoader::insert_davis(
     auto& tables = models_.interaction.davis_tables;
     if (tables.find(finish) == tables.end())
     {
-        constexpr int num_lut = 182 * 20000 * 2;
-        constexpr int num_refl = 90;
-
-        // Copy from double (G4's accessor) to float (the file's precision)
-        auto* g4surf = const_cast<G4OpticalSurface*>(&surf);
-        std::vector<float> lut(num_lut);
-        for (int i = 0; i < num_lut; ++i)
-        {
-            lut[i] = static_cast<float>(
-                g4surf->GetAngularDistributionValueLUT(i));
-        }
-        std::vector<float> refl(num_refl);
-        for (int i = 0; i < num_refl; ++i)
-        {
-            refl[i] = static_cast<float>(g4surf->GetReflectivityLUTValue(i));
-        }
-        tables.emplace(finish,
-                       optical::build_davis_table(
-                           finish, make_span(lut), make_span(refl)));
+        tables.emplace(finish, load_davis_table(surf, finish));
     }
 
     this->emplace(models_.roughness.polished, inp::NoRoughness{});
