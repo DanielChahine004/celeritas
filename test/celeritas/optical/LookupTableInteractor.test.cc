@@ -140,7 +140,16 @@ class LookupTableInteractorTest : public ::celeritas::test::Test
                               Real3 const& pol,
                               real_type efficiency) const
     {
-        Real3 const normal{0, 0, 1};
+        return this->sample(seq, dir, pol, Real3{0, 0, 1}, efficiency);
+    }
+
+    //! Sample with the given incident polarization and surface normal
+    SurfaceInteraction sample(std::vector<double> const& seq,
+                              Real3 const& dir,
+                              Real3 const& pol,
+                              Real3 const& normal,
+                              real_type efficiency) const
+    {
         auto const& ref = data_.host_ref();
         SequenceEngine rng = SequenceEngine::from_reals(make_span(seq));
         return LookupTableInteractor{
@@ -275,6 +284,58 @@ TEST_F(LookupTableInteractorTest, direction)
         EXPECT_SOFT_EQ(1.0, norm(result.direction));
         EXPECT_SOFT_NEAR(0, dot_product(result.direction, Real3{1, 0, 0}), tol);
         EXPECT_SOFT_NEAR(s, std::fabs(result.direction[1]), tol);
+    }
+}
+
+//---------------------------------------------------------------------------//
+// A normal and direction that are not aligned with the axes
+TEST_F(LookupTableInteractorTest, oblique_normal)
+{
+    Real3 const normal = make_unit_vector(Real3{1, 2, 2});
+    // Perpendicular to the normal
+    Real3 const w = make_unit_vector(cross_product(normal, Real3{0, 0, 1}));
+    double const theta = 40 * pi / 180;
+    Real3 dir;
+    for (size_type i = 0; i < 3; ++i)
+    {
+        dir[i] = static_cast<real_type>(std::sin(theta)) * w[i]
+                 - static_cast<real_type>(std::cos(theta)) * normal[i];
+    }
+    dir = make_unit_vector(dir);
+    ASSERT_LT(dot_product(dir, normal), 0);
+    Real3 const pol = make_unit_vector(
+        make_orthogonal(Real3{real_type{0.3}, 1, real_type{0.2}}, dir));
+
+    // Forward in-plane direction, and the other in-plane axis
+    Real3 const tangent = make_unit_vector(make_orthogonal(dir, normal));
+    Real3 const side = cross_product(normal, tangent);
+
+    // Reflected and transmitted cases
+    for (auto [azimuth, el] : {std::pair<double, double>{0.6, 0.9},
+                               std::pair<double, double>{-1.0, 2.3}})
+    {
+        SCOPED_TRACE(el);
+        this->build(el < pi / 2 ? 1 : 0,
+                    Block{{flt(azimuth), flt(el)}},
+                    Block{{flt(azimuth), flt(el)}});
+        auto result = this->sample({0.5, 0.5}, dir, pol, normal, 0);
+        EXPECT_EQ(el < pi / 2 ? Action::reflected : Action::refracted,
+                  result.action);
+
+        // Elevation relative to the normal, azimuth relative to the plane of
+        // incidence
+        EXPECT_SOFT_EQ(1.0, norm(result.direction));
+        EXPECT_SOFT_NEAR(
+            std::cos(el), dot_product(result.direction, normal), tol);
+        EXPECT_SOFT_NEAR(std::atan2(dot_product(result.direction, side),
+                                    dot_product(result.direction, tangent)),
+                         azimuth,
+                         tol);
+
+        // Polarization stays a unit vector perpendicular to the direction
+        EXPECT_SOFT_EQ(1.0, norm(result.polarization));
+        EXPECT_SOFT_NEAR(
+            0, dot_product(result.polarization, result.direction), tol);
     }
 }
 

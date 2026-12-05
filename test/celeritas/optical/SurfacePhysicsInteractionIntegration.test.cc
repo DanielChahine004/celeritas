@@ -6,7 +6,9 @@
 //---------------------------------------------------------------------------//
 
 #include <utility>
+#include <vector>
 
+#include "corecel/cont/Range.hh"
 #include "corecel/math/Turn.hh"
 #include "celeritas/Constants.hh"
 #include "celeritas/inp/Tracking.hh"
@@ -337,7 +339,7 @@ class SurfacePhysicsIntegrationLookupTableTest
 
         inp::LookupTableInteraction lut;
         lut.table = LookupTableId{0};
-        if (efficiency_ > 0)
+        if (efficiency_ > 0 || has_efficiency_grid_)
         {
             lut.efficiency.x = {1e-9, 1e-3};
             lut.efficiency.y = {efficiency_, efficiency_};
@@ -363,6 +365,8 @@ class SurfacePhysicsIntegrationLookupTableTest
   protected:
     double reflectivity_{0};
     double efficiency_{0};
+    //! Add an efficiency grid even if its value is zero
+    bool has_efficiency_grid_{false};
     bool has_transmission_{true};
 };
 
@@ -497,14 +501,59 @@ TEST_F(SurfacePhysicsIntegrationLookupTableTest, transmit)
     this->reference_run(angles, expected);
 }
 
-TEST_F(SurfacePhysicsIntegrationLookupTableTest, detect)
+TEST_F(SurfacePhysicsIntegrationLookupTableTest, detect_all)
 {
     reflectivity_ = 0;
     efficiency_ = 1;
 
     std::vector<RealTurn> angles{RealTurn{0}, 30 * degree, 60 * degree};
 
-    // Detected photons are transmitted without change
+    // Every detected photon is passed on as a transmission without change
+    SurfaceTestResults expected;
+    expected.num_reflected = {0, 0, 0};
+    expected.num_refracted = {100, 100, 100};
+    expected.num_absorbed = {0, 0, 0};
+
+    this->reference_run(angles, expected);
+}
+
+// Without transmission data, a photon is detected (passed on) with
+// probability equal to the efficiency and otherwise killed
+TEST_F(SurfacePhysicsIntegrationLookupTableTest, detect)
+{
+    reflectivity_ = 0;
+    efficiency_ = 0.5;
+    has_transmission_ = false;
+
+    std::vector<RealTurn> angles{RealTurn{0}, 30 * degree, 60 * degree};
+
+    auto result = this->run(angles);
+    ASSERT_EQ(3, result.num_refracted.size());
+    for (auto i : range(angles.size()))
+    {
+        EXPECT_EQ(0, result.num_reflected[i]);
+        EXPECT_EQ(100, result.num_refracted[i] + result.num_absorbed[i]);
+        EXPECT_GT(result.num_refracted[i], 0);
+        EXPECT_GT(result.num_absorbed[i], 0);
+    }
+    if (reference_configuration)
+    {
+        EXPECT_VEC_EQ((std::vector<size_type>{41, 43, 58}),
+                      result.num_refracted);
+        EXPECT_VEC_EQ((std::vector<size_type>{59, 57, 42}),
+                      result.num_absorbed);
+    }
+}
+
+// An efficiency grid that is zero at the photon energy does not absorb
+TEST_F(SurfacePhysicsIntegrationLookupTableTest, zero_efficiency)
+{
+    reflectivity_ = 0;
+    efficiency_ = 0;
+    has_efficiency_grid_ = true;
+
+    std::vector<RealTurn> angles{RealTurn{0}, 30 * degree, 60 * degree};
+
     SurfaceTestResults expected;
     expected.num_reflected = {0, 0, 0};
     expected.num_refracted = {100, 100, 100};

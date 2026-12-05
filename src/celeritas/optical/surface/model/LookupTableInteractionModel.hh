@@ -31,8 +31,11 @@ namespace optical
  *
  * The constructor validates the user-provided tables: each referenced table
  * must have strictly increasing incidence-angle bin edges from 0 to
- * \f$ \pi/2 \f$, reflectivities in [0, 1], and non-empty reflection bins, and
- * the transmission bins, if any, must be non-empty.
+ * \f$ \pi/2 \f$ (the first exactly zero), reflectivities in [0, 1], and
+ * non-empty reflection bins, and the transmission bins, if any, must be
+ * non-empty. All angles must be finite, reflected elevations must be in
+ * [0, \f$ \pi/2 \f$), and transmitted elevations in (\f$ \pi/2 \f$,
+ * \f$ \pi \f$].
  */
 class LookupTableInteractionModel : public SurfaceModel
 {

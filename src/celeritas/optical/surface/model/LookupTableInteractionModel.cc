@@ -7,6 +7,7 @@
 #include "LookupTableInteractionModel.hh"
 
 #include <algorithm>
+#include <cmath>
 
 #include "corecel/cont/Range.hh"
 #include "corecel/data/CollectionBuilder.hh"
@@ -49,7 +50,9 @@ void validate_edges(inp::SurfaceLookupTable const& table)
             == edges.end(),
         << "look-up table '" << table.label
         << "' incidence angles are not strictly increasing");
-    CELER_VALIDATE(soft_zero(edges.front())
+    // The first edge must be exactly zero because the grid search requires
+    // that the angle is not less than the first edge
+    CELER_VALIDATE(edges.front() == 0
                        && soft_equal(double{constants::pi} / 2, edges.back()),
                    << "look-up table '" << table.label
                    << "' incidence angles must span the range from 0 to pi/2");
@@ -81,6 +84,50 @@ void validate_table(inp::SurfaceLookupTable const& table)
 
 //---------------------------------------------------------------------------//
 /*!
+ * Check the angle pairs of one bin.
+ *
+ * All angles must be finite. The elevation is measured from the normal that
+ * points into the incident medium: reflected directions have an elevation in
+ * [0, pi/2) and transmitted directions in (pi/2, pi]. The sign of the cosine
+ * is evaluated in double precision from the stored single-precision value.
+ */
+void validate_angles(std::string const& label,
+                     char const* name,
+                     bool is_transmission,
+                     size_type bin,
+                     inp::SurfaceLookupTable::AngleBin const& angles)
+{
+    // Single-precision pi exceeds the double-precision value
+    double const max_elevation = double{constants::pi} * (1 + 1e-6);
+    for (auto const& pair : angles)
+    {
+        double const azimuth = pair[0];
+        double const elevation = pair[1];
+        CELER_VALIDATE(std::isfinite(azimuth) && std::isfinite(elevation),
+                       << "look-up table '" << label << "' has a nonfinite "
+                       << name << " angle (azimuth " << azimuth
+                       << ", elevation " << elevation << ") in bin " << bin);
+        if (is_transmission)
+        {
+            CELER_VALIDATE(
+                std::cos(elevation) < 0 && elevation <= max_elevation,
+                << "look-up table '" << label
+                << "' has a transmission elevation " << elevation << " in bin "
+                << bin << " outside the range (pi/2, pi]");
+        }
+        else
+        {
+            CELER_VALIDATE(std::cos(elevation) > 0 && elevation >= 0,
+                           << "look-up table '" << label
+                           << "' has a reflection elevation " << elevation
+                           << " in bin " << bin
+                           << " outside the range [0, pi/2)");
+        }
+    }
+}
+
+//---------------------------------------------------------------------------//
+/*!
  * Insert the blocks of angle pairs for each bin of a table.
  *
  * Consecutive identical blocks (placeholders filled by the table builder) are
@@ -89,6 +136,7 @@ void validate_table(inp::SurfaceLookupTable const& table)
 ItemRange<ItemRange<LookupTableAngles>> insert_blocks(
     std::string const& label,
     char const* name,
+    bool is_transmission,
     std::vector<inp::SurfaceLookupTable::AngleBin> const& bins,
     HostVal<LookupTableInteractionData>& data)
 {
@@ -102,6 +150,7 @@ ItemRange<ItemRange<LookupTableAngles>> insert_blocks(
         CELER_VALIDATE(!bins[i].empty(),
                        << "look-up table '" << label << "' has an empty "
                        << name << " bin " << i);
+        validate_angles(label, name, is_transmission, i, bins[i]);
         if (i > 0 && bins[i] == bins[i - 1])
         {
             ranges.push_back(ranges.back());
@@ -130,12 +179,12 @@ LookupTableRecord insert_table(inp::SurfaceLookupTable const& table,
         table.incidence_angle.begin(), table.incidence_angle.end());
     record.reflectivity = build_reals.insert_back(table.reflectivity.begin(),
                                                   table.reflectivity.end());
-    record.reflection
-        = insert_blocks(table.label, "reflection", table.reflection, data);
+    record.reflection = insert_blocks(
+        table.label, "reflection", false, table.reflection, data);
     if (table.has_transmission())
     {
         record.transmission = insert_blocks(
-            table.label, "transmission", table.transmission, data);
+            table.label, "transmission", true, table.transmission, data);
     }
     return record;
 }
@@ -154,8 +203,8 @@ NonuniformGridRecord insert_efficiency(
     CELER_VALIDATE(std::all_of(grid.y.begin(),
                                grid.y.end(),
                                [](double y) { return 0 <= y && y <= 1; }),
-                   << "efficiency grid should all be with unit interval "
-                      "[0,1]");
+                   << "efficiency grid values must be within the unit "
+                      "interval [0, 1]");
     return NonuniformGridBuilder{&data.reals}(grid);
 }
 

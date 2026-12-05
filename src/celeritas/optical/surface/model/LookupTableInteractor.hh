@@ -44,10 +44,13 @@ namespace optical
  *     An angle at or beyond the last edge uses the last bin. The \e global
  *     normal \f$ \mathbf{n} \f$ points into the incident volume.
  *  2. The photon is reflected if \f$ \xi \le R_i \f$ for uniform \f$ \xi \f$.
- *  3. Otherwise, if the efficiency is positive or the table has no
- *     transmission, the photon is absorbed; it is "detected" (transmitted into
- *     the next volume without change) with probability equal to the
- *     efficiency. Else it is transmitted.
+ *  3. Otherwise, if the efficiency evaluated at the photon energy is greater
+ *     than zero or the table has no transmission data, the photon is
+ *     absorbed. An absorbed photon is "detected" with probability equal to
+ *     the efficiency, and a detected photon is passed on as a transmission
+ *     through the surface without change (as in \c GridReflectivityModel);
+ *     an undetected photon is killed. If neither condition holds, the photon
+ *     is transmitted.
  *  4. One angle pair is chosen uniformly from the reflection or transmission
  *     entry.
  *  5. With \f$ \mathbf{s} = \mathbf{n} \times \mathbf{d} \f$ normalized (any
@@ -85,6 +88,9 @@ namespace optical
  *  - The reflected polarization is mirrored rather than left unchanged, and
  *    the transmitted polarization is rotated with the direction (Geant4
  *    mirrors the polarization for transmission as well).
+ *  - A detected photon continues as a transmission through the surface,
+ *    following the convention of \c GridReflectivityModel, where Geant4 kills
+ *    the photon at the surface.
  *  - A detector finish with zero efficiency absorbs the photon (Geant4 loops
  *    forever).
  *  - Placeholder blocks and (0, 0) padding are removed on import, so no

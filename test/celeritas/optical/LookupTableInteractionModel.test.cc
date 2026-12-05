@@ -6,6 +6,8 @@
 //---------------------------------------------------------------------------//
 #include "celeritas/optical/surface/model/LookupTableInteractionModel.hh"
 
+#include <cmath>
+#include <limits>
 #include <map>
 #include <string>
 #include <vector>
@@ -149,6 +151,42 @@ TEST_F(LookupTableInteractionModelTest, invalid_edges)
                        [](auto& t) { t.incidence_angle.front() = 0.1; });
     expect_table_error("from 0 to pi/2",
                        [](auto& t) { t.incidence_angle.back() = 1.0; });
+    // The first edge must be exactly zero, not just close to it
+    expect_table_error("from 0 to pi/2",
+                       [](auto& t) { t.incidence_angle.front() = 1e-12; });
+}
+
+//---------------------------------------------------------------------------//
+// Azimuth and elevation of the angle pairs
+TEST_F(LookupTableInteractionModelTest, invalid_angles)
+{
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float inf = std::numeric_limits<float>::infinity();
+
+    expect_table_error("nonfinite reflection angle",
+                       [](auto& t) { t.reflection[1][1][0] = nan; });
+    expect_table_error("nonfinite reflection angle",
+                       [](auto& t) { t.reflection[0][0][1] = inf; });
+    expect_table_error("nonfinite transmission angle",
+                       [](auto& t) { t.transmission[1][0][0] = -inf; });
+    expect_table_error("nonfinite transmission angle",
+                       [](auto& t) { t.transmission[0][0][1] = nan; });
+
+    // Reflected directions must stay in the incident medium
+    expect_table_error("reflection elevation 1.6 in bin 1",
+                       [](auto& t) { t.reflection[1][1][1] = 1.6f; });
+    expect_table_error("reflection elevation 2.5 in bin 0",
+                       [](auto& t) { t.reflection[0][0][1] = 2.5f; });
+    expect_table_error("reflection elevation -0.5 in bin 0",
+                       [](auto& t) { t.reflection[0][0][1] = -0.5f; });
+
+    // Transmitted directions must enter the next medium
+    expect_table_error("transmission elevation 1 in bin 0",
+                       [](auto& t) { t.transmission[0][0][1] = 1.f; });
+    expect_table_error("transmission elevation 0 in bin 1",
+                       [](auto& t) { t.transmission[1][0][1] = 0.f; });
+    expect_table_error("transmission elevation 3.5 in bin 1",
+                       [](auto& t) { t.transmission[1][0][1] = 3.5f; });
 }
 
 //---------------------------------------------------------------------------//
