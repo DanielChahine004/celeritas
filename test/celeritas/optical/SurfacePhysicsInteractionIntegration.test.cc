@@ -348,11 +348,10 @@ class SurfacePhysicsIntegrationLookupTableTest
 
         inp::SurfaceLookupTable table;
         table.label = "test_table";
-        for (int i = 0; i <= 90; ++i)
-        {
-            table.incidence_angle.push_back(
-                i * static_cast<double>(constants::pi) / 180);
-        }
+        table.incident_polar_grid.bounds[Bound::lo] = inp::AngleGrid::Turn{0};
+        table.incident_polar_grid.bounds[Bound::hi]
+            = inp::AngleGrid::Turn{0.25};
+        table.incident_polar_grid.size = 91;
         table.reflectivity.assign(90, reflectivity_);
         table.reflection.assign(90, {{0.f, 0.3f}});
         if (has_transmission_)

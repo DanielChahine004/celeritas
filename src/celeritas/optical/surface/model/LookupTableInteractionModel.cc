@@ -30,32 +30,28 @@ namespace
 {
 //---------------------------------------------------------------------------//
 /*!
- * Check the incidence-angle bin edges of a table.
+ * Check the incidence angle grid of a table and convert it to radians.
  */
-void validate_edges(inp::SurfaceLookupTable const& table)
+UniformGridData validate_grid(inp::SurfaceLookupTable const& table)
 {
-    auto const& edges = table.incidence_angle;
-    CELER_VALIDATE(edges.size() >= 2,
+    auto const& grid = table.incident_polar_grid;
+    CELER_VALIDATE(grid,
                    << "look-up table '" << table.label
-                   << "' needs at least two incidence angle bin edges");
-    CELER_VALIDATE(edges.size() == table.reflectivity.size() + 1,
+                   << "' needs at least one incidence angle bin with "
+                      "increasing bounds");
+    CELER_VALIDATE(grid.num_bins() == table.reflectivity.size(),
                    << "look-up table '" << table.label << "' has "
                    << table.reflectivity.size() << " reflectivities but "
-                   << edges.size() << " incidence angle bin edges (expected "
-                   << table.reflectivity.size() + 1 << ")");
-    CELER_VALIDATE(
-        std::adjacent_find(edges.begin(),
-                           edges.end(),
-                           [](double a, double b) { return !(a < b); })
-            == edges.end(),
-        << "look-up table '" << table.label
-        << "' incidence angles are not strictly increasing");
-    // The first edge must be exactly zero because the grid search requires
-    // that the angle is not less than the first edge
-    CELER_VALIDATE(edges.front() == 0
-                       && soft_equal(double{constants::pi} / 2, edges.back()),
+                   << grid.num_bins() << " incidence angle bins");
+
+    // The first bound must be exactly zero because the grid search requires
+    // that the angle is not less than the first grid point
+    double const lo = native_value_from(grid.bounds[Bound::lo]);
+    double const hi = native_value_from(grid.bounds[Bound::hi]);
+    CELER_VALIDATE(lo == 0 && soft_equal(double{constants::pi} / 2, hi),
                    << "look-up table '" << table.label
                    << "' incidence angles must span the range from 0 to pi/2");
+    return UniformGridData::from_bounds({lo, hi}, grid.size);
 }
 
 //---------------------------------------------------------------------------//
@@ -64,7 +60,6 @@ void validate_edges(inp::SurfaceLookupTable const& table)
  */
 void validate_table(inp::SurfaceLookupTable const& table)
 {
-    validate_edges(table);
     CELER_VALIDATE(table.reflection.size() == table.reflectivity.size(),
                    << "look-up table '" << table.label << "' has "
                    << table.reflection.size() << " reflection bins for "
@@ -157,8 +152,15 @@ ItemRange<ItemRange<LookupTableAngles>> insert_blocks(
         }
         else
         {
+            // Device angles are single precision
+            std::vector<LookupTableAngles> angles;
+            angles.reserve(bins[i].size());
+            for (auto const& pair : bins[i])
+            {
+                angles.push_back(static_array_cast<float>(pair));
+            }
             ranges.push_back(
-                build_angles.insert_back(bins[i].begin(), bins[i].end()));
+                build_angles.insert_back(angles.begin(), angles.end()));
         }
     }
     return build_blocks.insert_back(ranges.begin(), ranges.end());
@@ -174,9 +176,8 @@ LookupTableRecord insert_table(inp::SurfaceLookupTable const& table,
     validate_table(table);
 
     LookupTableRecord record;
+    record.incident_polar = validate_grid(table);
     auto build_reals = CollectionBuilder{&data.reals};
-    record.incidence_angle = build_reals.insert_back(
-        table.incidence_angle.begin(), table.incidence_angle.end());
     record.reflectivity = build_reals.insert_back(table.reflectivity.begin(),
                                                   table.reflectivity.end());
     record.reflection = insert_blocks(

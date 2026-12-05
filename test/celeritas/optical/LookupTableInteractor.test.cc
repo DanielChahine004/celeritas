@@ -39,17 +39,6 @@ class LookupTableInteractorTest : public ::celeritas::test::Test
     //! Tolerance for angles that are stored in single precision
     static constexpr real_type tol = 1e-4;
 
-    //! Edges of one-degree bins from 0 to pi/2
-    static std::vector<double> degree_edges()
-    {
-        std::vector<double> edges;
-        for (size_type i = 0; i <= num_bins; ++i)
-        {
-            edges.push_back(static_cast<double>(i) * pi / 180);
-        }
-        return edges;
-    }
-
     //! Build a table with the same reflectivity and blocks for every degree
     void build(real_type refl,
                Block const& reflection,
@@ -61,10 +50,8 @@ class LookupTableInteractorTest : public ::celeritas::test::Test
         {
             trans.assign(num_bins, transmission);
         }
-        this->build(this->degree_edges(),
-                    std::vector<real_type>(num_bins, refl),
-                    refls,
-                    trans);
+        this->build(
+            num_bins, std::vector<real_type>(num_bins, refl), refls, trans);
     }
 
     //! Build a table with one-degree bins and distinct blocks per bin
@@ -72,11 +59,11 @@ class LookupTableInteractorTest : public ::celeritas::test::Test
                std::vector<Block> const& reflection,
                std::vector<Block> const& transmission)
     {
-        this->build(this->degree_edges(), refl, reflection, transmission);
+        this->build(num_bins, refl, reflection, transmission);
     }
 
-    //! Build a table with the given bin edges (radians)
-    void build(std::vector<double> const& edges,
+    //! Build a table with uniform bins from 0 to pi/2
+    void build(size_type bins,
                std::vector<real_type> const& refl,
                std::vector<Block> const& reflection,
                std::vector<Block> const& transmission)
@@ -96,9 +83,8 @@ class LookupTableInteractorTest : public ::celeritas::test::Test
         };
 
         LookupTableRecord record;
-        std::vector<real_type> const real_edges(edges.begin(), edges.end());
-        record.incidence_angle
-            = build_reals.insert_back(real_edges.begin(), real_edges.end());
+        record.incident_polar
+            = UniformGridData::from_bounds({0.0, pi / 2}, bins + 1);
         record.reflectivity = build_reals.insert_back(refl.begin(), refl.end());
         record.reflection = insert(reflection);
         record.transmission = insert(transmission);
@@ -194,12 +180,13 @@ TEST_F(LookupTableInteractorTest, angle_bins)
 }
 
 //---------------------------------------------------------------------------//
-// Bins need not be uniform: edges {0, 0.3, pi/2}
-TEST_F(LookupTableInteractorTest, nonuniform_bins)
+// Uniform bins other than one degree: three bins with edges {0, pi/6, pi/3,
+// pi/2}
+TEST_F(LookupTableInteractorTest, three_bins)
 {
-    this->build({0.0, 0.3, pi / 2},
-                {1, 1},
-                {Block{{0.f, 0.1f}}, Block{{0.f, 0.2f}}},
+    this->build(3,
+                {1, 1, 1},
+                {Block{{0.f, 0.1f}}, Block{{0.f, 0.2f}}, Block{{0.f, 0.3f}}},
                 {});
 
     auto elevation_at = [&](double theta) {
@@ -207,13 +194,14 @@ TEST_F(LookupTableInteractorTest, nonuniform_bins)
         EXPECT_EQ(Action::reflected, result.action) << theta;
         return elevation(result);
     };
-    // Just below and above the interior edge select different bins
-    EXPECT_SOFT_NEAR(real_type{0.1}, elevation_at(0.299), tol);
-    EXPECT_SOFT_NEAR(real_type{0.2}, elevation_at(0.301), tol);
+    // Just below and above each interior edge select different bins
+    EXPECT_SOFT_NEAR(real_type{0.1}, elevation_at(pi / 6 - 0.001), tol);
+    EXPECT_SOFT_NEAR(real_type{0.2}, elevation_at(pi / 6 + 0.001), tol);
+    EXPECT_SOFT_NEAR(real_type{0.2}, elevation_at(pi / 3 - 0.001), tol);
+    EXPECT_SOFT_NEAR(real_type{0.3}, elevation_at(pi / 3 + 0.001), tol);
     EXPECT_SOFT_NEAR(real_type{0.1}, elevation_at(0.0), tol);
-    EXPECT_SOFT_NEAR(real_type{0.2}, elevation_at(1.0), tol);
     // The last edge belongs to the last bin
-    EXPECT_SOFT_NEAR(real_type{0.2}, elevation_at(pi / 2), tol);
+    EXPECT_SOFT_NEAR(real_type{0.3}, elevation_at(pi / 2), tol);
 }
 
 //---------------------------------------------------------------------------//

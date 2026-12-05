@@ -11,6 +11,7 @@
 #include "corecel/cont/Array.hh"
 #include "corecel/data/Collection.hh"
 #include "corecel/grid/NonuniformGridData.hh"
+#include "corecel/grid/UniformGridData.hh"
 #include "celeritas/Types.hh"
 #include "celeritas/optical/Types.hh"
 
@@ -27,15 +28,16 @@ using LookupTableAngles = Array<float, 2>;
 /*!
  * Look-up table of a surface interaction.
  *
- * The \c incidence_angle range holds the \em N + 1 bin edges (radians) and
- * the \c reflectivity range has one entry per bin. The \c reflection and
+ * The \c incident_polar grid has \em N bins (\em N + 1 grid points) uniform
+ * in the incidence polar angle (radians), and the \c reflectivity range has
+ * one entry per bin. The \c reflection and
  * \c transmission entries are ranges (one per bin) of angle pairs in the
  * \c LookupTableInteractionData::blocks collection. An empty \c transmission
  * range means the table has no transmission data.
  */
 struct LookupTableRecord
 {
-    ItemRange<real_type> incidence_angle;
+    UniformGridData incident_polar;
     ItemRange<real_type> reflectivity;
     ItemRange<ItemRange<LookupTableAngles>> reflection;
     ItemRange<ItemRange<LookupTableAngles>> transmission;
@@ -49,8 +51,7 @@ struct LookupTableRecord
     //! Whether the record is assigned
     explicit CELER_FUNCTION operator bool() const
     {
-        return !reflectivity.empty()
-               && incidence_angle.size() == reflectivity.size() + 1
+        return incident_polar && reflectivity.size() == incident_polar.size - 1
                && reflection.size() == reflectivity.size()
                && (transmission.empty()
                    || transmission.size() == reflectivity.size());

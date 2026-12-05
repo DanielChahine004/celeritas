@@ -10,6 +10,7 @@
 #include <cmath>
 
 #include "corecel/grid/NonuniformGrid.hh"
+#include "corecel/grid/UniformGrid.hh"
 #include "corecel/math/Algorithms.hh"
 #include "corecel/math/ArrayOperators.hh"
 #include "corecel/math/ArrayUtils.hh"
@@ -32,17 +33,17 @@ namespace optical
  * Sample the look-up-table interaction of a photon on a surface.
  *
  * A look-up table (see \c inp::SurfaceLookupTable) replaces the analytic
- * optical surface models with tabulated data, such as Geant4's DAVIS tables
- * (Roncali et al., 2017). The incidence angle range is divided into bins by
- * a sorted grid of edges, and each bin has a reflectivity and a list of
+ * optical surface models with tabulated data, such as Geant4's Davis tables
+ * (Roncali et al., 2017). The incidence angle range is divided into uniform
+ * bins, and each bin has a reflectivity and a list of
  * (azimuth, elevation) pairs for reflected and for transmitted photons. The
  * sampling is:
  *
  *  1. The incidence angle
  *     \f$ \theta = \arccos(-\mathbf{d} \cdot \mathbf{n}) \f$ selects the
  *     table bin \f$ i \f$ with \f$ \theta_i \le \theta < \theta_{i+1} \f$.
- *     An angle at or beyond the last edge uses the last bin. The \e global
- *     normal \f$ \mathbf{n} \f$ points into the incident volume.
+ *     An angle at or beyond the last grid point uses the last bin. The \e
+ * global normal \f$ \mathbf{n} \f$ points into the incident volume.
  *  2. The photon is reflected if \f$ \xi \le R_i \f$ for uniform \f$ \xi \f$.
  *  3. Otherwise, if the efficiency evaluated at the photon energy is greater
  *     than zero or the table has no transmission data, the photon is
@@ -223,9 +224,9 @@ CELER_FUNCTION SurfaceInteraction LookupTableInteractor::operator()(
     // Select the incidence angle bin
     real_type const theta = std::acos(
         clamp(-dot_product(dir_, normal_), real_type{0}, real_type{1}));
-    NonuniformGrid<real_type> const edges{table_.incidence_angle, data_.reals};
-    size_type const bin = theta < edges.back() ? edges.find(theta)
-                                               : edges.size() - 2;
+    UniformGrid const grid{table_.incident_polar};
+    size_type const bin = theta < grid.back() ? grid.find(theta)
+                                              : grid.size() - 2;
 
     // Sample reflection
     real_type reflectivity = data_.reals[table_.reflectivity][bin];
