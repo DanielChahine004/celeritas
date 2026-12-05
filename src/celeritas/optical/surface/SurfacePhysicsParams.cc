@@ -15,6 +15,7 @@
 #include "model/FresnelReflectivityModel.hh"
 #include "model/GaussianRoughnessModel.hh"
 #include "model/GridReflectivityModel.hh"
+#include "model/LookupTableInteractionModel.hh"
 #include "model/OnlyReflectionModel.hh"
 #include "model/PolishedRoughnessModel.hh"
 #include "model/SmearRoughnessModel.hh"
@@ -139,12 +140,6 @@ auto SurfacePhysicsParams::build_models(
 {
     SurfaceStepModels step_models;
 
-    // Tables are imported but no model uses them yet
-    if (!input.interaction.lookup_table.empty())
-    {
-        CELER_NOT_IMPLEMENTED("surface look-up-table interaction model");
-    }
-
     for (auto step : range(SurfacePhysicsOrder::size_))
     {
         // Build models
@@ -171,6 +166,9 @@ auto SurfacePhysicsParams::build_models(
                     input.interaction.trivial);
                 build_model.build<OnlyReflectionModel>(
                     input.interaction.only_reflection);
+                build_model.build<LookupTableInteractionModel>(
+                    input.interaction.lookup_table,
+                    input.interaction.lookup_tables);
                 break;
             default:
                 CELER_ASSERT_UNREACHABLE();

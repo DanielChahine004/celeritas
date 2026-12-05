@@ -77,6 +77,8 @@ reflection, and refraction on the surface.
 .. doxygenclass:: celeritas::optical::DielectricInteractor
 .. doxygenstruct:: celeritas::optical::OnlyReflectionExecutor
 .. doxygenclass:: celeritas::optical::TrivialInteractor
+.. doxygenclass:: celeritas::optical::LookupTableInteractor
+.. doxygenclass:: celeritas::optical::LookupTableInteractionModel
 
 .. _surface_boundary_post:
 

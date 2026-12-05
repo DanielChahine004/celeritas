@@ -245,10 +245,8 @@ entry is paired with the angular data block that holds its incidence angle,
 which differs from Geant4 11.4.3 for some finishes. The conversion of Geant4's
 tables assumes the layout of the RealSurface 2.2 data files.
 
-Surfaces of this type are imported, but the interaction model is not yet
-available: building surface physics with a look-up-table surface raises a
-"not implemented" error. The LBNL look-up-table type (``dielectric_LUT`` with
-model ``LUT``) is not supported.
+The LBNL look-up-table type (``dielectric_LUT`` with model ``LUT``) is not
+supported.
 
 .. table:: Mapping of DAVIS surfaces to Celeritas inputs (in the ``celeritas::inp`` namespace).
 

@@ -1,0 +1,368 @@
+//------------------------------- -*- C++ -*- -------------------------------//
+// Copyright Celeritas contributors: see top-level COPYRIGHT file for details
+// SPDX-License-Identifier: (Apache-2.0 OR MIT)
+//---------------------------------------------------------------------------//
+//! \file celeritas/optical/surface/model/LookupTableInteractor.hh
+//! \sa test/celeritas/optical/LookupTableInteractor.test.cc
+//---------------------------------------------------------------------------//
+#pragma once
+
+#include <cmath>
+
+#include "corecel/grid/NonuniformGrid.hh"
+#include "corecel/math/Algorithms.hh"
+#include "corecel/math/ArrayOperators.hh"
+#include "corecel/math/ArrayUtils.hh"
+#include "corecel/math/SoftEqual.hh"
+#include "corecel/random/distribution/BernoulliDistribution.hh"
+#include "corecel/random/distribution/GenerateCanonical.hh"
+#include "celeritas/grid/NonuniformGridCalculator.hh"
+#include "celeritas/optical/CoreTrackView.hh"
+#include "celeritas/optical/surface/SurfacePhysicsUtils.hh"
+
+#include "LookupTableInteractionData.hh"
+#include "SurfaceInteraction.hh"
+
+namespace celeritas
+{
+namespace optical
+{
+//---------------------------------------------------------------------------//
+/*!
+ * Sample the look-up-table interaction of a photon on a surface.
+ *
+ * A look-up table (see \c inp::SurfaceLookupTable) replaces the analytic
+ * optical surface models with tabulated data, such as Geant4's DAVIS tables
+ * (Roncali et al., 2017). The incidence angle range is divided into bins by
+ * a sorted grid of edges, and each bin has a reflectivity and a list of
+ * (azimuth, elevation) pairs for reflected and for transmitted photons. The
+ * sampling is:
+ *
+ *  1. The incidence angle
+ *     \f$ \theta = \arccos(-\mathbf{d} \cdot \mathbf{n}) \f$ selects the
+ *     table bin \f$ i \f$ with \f$ \theta_i \le \theta < \theta_{i+1} \f$.
+ *     An angle at or beyond the last edge uses the last bin. The \e global
+ *     normal \f$ \mathbf{n} \f$ points into the incident volume.
+ *  2. The photon is reflected if \f$ \xi \le R_i \f$ for uniform \f$ \xi \f$.
+ *  3. Otherwise, if the efficiency is positive or the table has no
+ *     transmission, the photon is absorbed; it is "detected" (transmitted into
+ *     the next volume without change) with probability equal to the
+ *     efficiency. Else it is transmitted.
+ *  4. One angle pair is chosen uniformly from the reflection or transmission
+ *     entry.
+ *  5. With \f$ \mathbf{s} = \mathbf{n} \times \mathbf{d} \f$ normalized (any
+ *     unit vector perpendicular to \f$ \mathbf{n} \f$ at normal incidence) and
+ *     \f$ \mathbf{t} = \mathbf{s} \times \mathbf{n} \f$, the new direction is
+ *     \f$ \mathbf{d}' = \sin\epsilon\cos\alpha\,\mathbf{t}
+ *     + \sin\epsilon\sin\alpha\,\mathbf{s} + \cos\epsilon\,\mathbf{n} \f$
+ *     for azimuth \f$ \alpha \f$ and elevation \f$ \epsilon \f$.
+ *  6. For a reflected photon (\f$ \cos\epsilon > 0 \f$), the polarization
+ *     is mirrored in the plane that maps \f$ \mathbf{d} \f$ onto
+ *     \f$ \mathbf{d}' \f$: \f$ \mathbf{e}' = -\mathbf{e}
+ *     + 2 (\mathbf{e} \cdot \mathbf{f}) \mathbf{f} \f$ with
+ *     \f$ \mathbf{f} \f$ the unit vector along
+ *     \f$ \mathbf{d}' - \mathbf{d} \f$. For a transmitted photon, the
+ *     polarization is rotated with the direction about the axis
+ *     \f$ \mathbf{d} \times \mathbf{d}' \f$ (parallel transport):
+ *     \f$ \mathbf{e}' = \mathbf{e} - \frac{\mathbf{e} \cdot
+ *     \mathbf{d}'}{1 + \mathbf{d} \cdot \mathbf{d}'}
+ *     (\mathbf{d} + \mathbf{d}') \f$. This is the identity for an
+ *     undeflected photon and leaves the component perpendicular to the plane
+ *     of \f$ \mathbf{d} \f$ and \f$ \mathbf{d}' \f$ unchanged.
+ *  7. The result is a reflection if \f$ \cos\epsilon > 0 \f$ (the photon
+ *     stays in the incident volume) and a refraction otherwise.
+ *
+ * Reflectivity and transmittance properties of the surface are not used, and
+ * the tables are read by bin with no interpolation. The tables carry no
+ * polarization information.
+ *
+ * Differences from Geant4 11.4.3 for tables imported from DAVIS data:
+ *  - Reflection and transmission use the angle block with the same incidence
+ *    angle (Geant4 pairs reflection with block \f$ a - 1 \f$ and transmission
+ *    with block \f$ 91 + a \f$).
+ *  - Incidence below one degree uses the tables (Geant4 returns exact
+ *    retro-reflection or straight-through transmission).
+ *  - The reflected polarization is mirrored rather than left unchanged, and
+ *    the transmitted polarization is rotated with the direction (Geant4
+ *    mirrors the polarization for transmission as well).
+ *  - A detector finish with zero efficiency absorbs the photon (Geant4 loops
+ *    forever).
+ *  - Placeholder blocks and (0, 0) padding are removed on import, so no
+ *    rejection loop is needed.
+ *
+ * The result is used by \c SurfaceInteractionApplier to update the track.
+ */
+class LookupTableInteractor
+{
+  public:
+    //!@{
+    //! \name Type aliases
+    using DataRef = NativeCRef<LookupTableInteractionData>;
+    //!@}
+
+    struct Executor
+    {
+        DataRef data;
+
+        // Build and sample the interactor for a track
+        inline CELER_FUNCTION SurfaceInteraction operator()(
+            CoreTrackView const&) const;
+    };
+
+  public:
+    // Construct from the table, efficiency, and track state
+    inline CELER_FUNCTION LookupTableInteractor(DataRef const& data,
+                                                LookupTableRecord const& table,
+                                                real_type efficiency,
+                                                Real3 const& direction,
+                                                Real3 const& polarization,
+                                                Real3 const& normal);
+
+    // Sample the interaction
+    template<class Engine>
+    inline CELER_FUNCTION SurfaceInteraction operator()(Engine&) const;
+
+  private:
+    DataRef const& data_;
+    LookupTableRecord const& table_;
+    real_type efficiency_;
+    Real3 const& dir_;
+    Real3 const& pol_;
+    Real3 const& normal_;
+
+    // Sample the new direction and polarization from a block of angles
+    template<class Engine>
+    inline CELER_FUNCTION SurfaceInteraction sample_angles(
+        ItemRange<LookupTableAngles> const& block, Engine&) const;
+
+    // Calculate the new direction from azimuth and elevation
+    inline CELER_FUNCTION Real3 calc_direction(real_type azimuth,
+                                               real_type elevation) const;
+
+    // Mirror the polarization for a reflected photon
+    inline CELER_FUNCTION Real3 reflect_polarization(
+        Real3 const& new_dir) const;
+
+    // Rotate the polarization with the direction for a transmitted photon
+    inline CELER_FUNCTION Real3 rotate_polarization(Real3 const& new_dir) const;
+};
+
+//---------------------------------------------------------------------------//
+// INLINE DEFINITIONS
+//---------------------------------------------------------------------------//
+/*!
+ * Create an interactor and sample it for the given track.
+ */
+CELER_FUNCTION SurfaceInteraction LookupTableInteractor::Executor::operator()(
+    CoreTrackView const& track) const
+{
+    auto s_phys = track.surface_physics();
+    auto sub_model_id
+        = s_phys.interface(SurfacePhysicsOrder::interaction).internal_surface_id();
+    CELER_ASSERT(sub_model_id < data.surfaces.size());
+
+    LookupTableSurfaceRecord const& surface = data.surfaces[sub_model_id];
+    CELER_ASSERT(surface.table < data.tables.size());
+
+    real_type efficiency{0};
+    if (surface.efficiency)
+    {
+        efficiency = NonuniformGridCalculator{surface.efficiency, data.reals}(
+            value_as<units::MevEnergy>(track.particle().energy()));
+    }
+
+    auto rng = track.rng();
+    auto const& dir = track.geometry().dir();
+    auto const& pol = track.particle().polarization();
+    auto const normal = s_phys.global_normal();
+    return LookupTableInteractor{
+        data, data.tables[surface.table], efficiency, dir, pol, normal}(rng);
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Construct from the table, efficiency, and incident track state.
+ *
+ * The normal must be a unit vector pointing into the incident volume.
+ */
+CELER_FUNCTION LookupTableInteractor::LookupTableInteractor(
+    DataRef const& data,
+    LookupTableRecord const& table,
+    real_type efficiency,
+    Real3 const& direction,
+    Real3 const& polarization,
+    Real3 const& normal)
+    : data_(data)
+    , table_(table)
+    , efficiency_(efficiency)
+    , dir_(direction)
+    , pol_(polarization)
+    , normal_(normal)
+{
+    CELER_EXPECT(table_);
+    CELER_EXPECT(0 <= efficiency_ && efficiency_ <= 1);
+    CELER_EXPECT(is_soft_unit_vector(dir_));
+    CELER_EXPECT(is_soft_unit_vector(normal_));
+    CELER_EXPECT(is_entering_surface(dir_, normal_));
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Sample the interaction.
+ */
+template<class Engine>
+CELER_FUNCTION SurfaceInteraction LookupTableInteractor::operator()(
+    Engine& rng) const
+{
+    // Select the incidence angle bin
+    real_type const theta = std::acos(
+        clamp(-dot_product(dir_, normal_), real_type{0}, real_type{1}));
+    NonuniformGrid<real_type> const edges{table_.incidence_angle, data_.reals};
+    size_type const bin = theta < edges.back() ? edges.find(theta)
+                                               : edges.size() - 2;
+
+    // Sample reflection
+    real_type reflectivity = data_.reals[table_.reflectivity][bin];
+    if (generate_canonical(rng) <= reflectivity)
+    {
+        return this->sample_angles(data_.blocks[table_.reflection][bin], rng);
+    }
+
+    if (efficiency_ > 0 || !table_.has_transmission())
+    {
+        // Absorbed, with the possibility of detection
+        if (efficiency_ > 0 && BernoulliDistribution{efficiency_}(rng))
+        {
+            return SurfaceInteraction::from_transmission();
+        }
+        return SurfaceInteraction::from_absorption();
+    }
+
+    return this->sample_angles(data_.blocks[table_.transmission][bin], rng);
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Sample an angle pair from a block and calculate the new track state.
+ */
+template<class Engine>
+CELER_FUNCTION SurfaceInteraction LookupTableInteractor::sample_angles(
+    ItemRange<LookupTableAngles> const& block, Engine& rng) const
+{
+    CELER_EXPECT(!block.empty());
+
+    // Choose a pair uniformly
+    size_type const num_pairs = block.size();
+    size_type index = min<size_type>(
+        static_cast<size_type>(generate_canonical(rng) * num_pairs),
+        num_pairs - 1);
+    LookupTableAngles const& angles = data_.angles[block][index];
+    real_type const azimuth = angles[0];
+    real_type const elevation = angles[1];
+
+    Real3 const new_dir = this->calc_direction(azimuth, elevation);
+    bool const is_reflected = std::cos(elevation) > 0;
+
+    SurfaceInteraction result;
+    result.action = is_reflected ? SurfaceInteraction::Action::reflected
+                                 : SurfaceInteraction::Action::refracted;
+    result.direction = new_dir;
+    result.polarization = is_reflected ? this->reflect_polarization(new_dir)
+                                       : this->rotate_polarization(new_dir);
+    return result;
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Calculate the new direction from azimuth and elevation.
+ *
+ * The local frame has \em s as the in-plane perpendicular direction.
+ */
+CELER_FUNCTION Real3 LookupTableInteractor::calc_direction(
+    real_type azimuth, real_type elevation) const
+{
+    Real3 s = cross_product(normal_, dir_);
+    if (norm(s) < sqrt_tol<real_type>)
+    {
+        // Normal incidence: any unit vector perpendicular to the normal
+        size_type axis = 0;
+        for (size_type i = 1; i < 3; ++i)
+        {
+            if (std::fabs(normal_[i]) < std::fabs(normal_[axis]))
+            {
+                axis = i;
+            }
+        }
+        Real3 unit{0, 0, 0};
+        unit[axis] = 1;
+        s = cross_product(normal_, unit);
+    }
+    s = make_unit_vector(s);
+    Real3 const t = cross_product(s, normal_);
+
+    real_type sin_el, cos_el, sin_az, cos_az;
+    sincos(elevation, &sin_el, &cos_el);
+    sincos(azimuth, &sin_az, &cos_az);
+
+    Real3 new_dir;
+    for (size_type i = 0; i < 3; ++i)
+    {
+        new_dir[i] = sin_el * cos_az * t[i] + sin_el * sin_az * s[i]
+                     + cos_el * normal_[i];
+    }
+    return make_unit_vector(new_dir);
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Mirror the polarization in the plane that maps the old direction onto the
+ * new one.
+ */
+CELER_FUNCTION Real3 LookupTableInteractor::reflect_polarization(
+    Real3 const& new_dir) const
+{
+    Real3 const diff = new_dir - dir_;
+    real_type const diff_norm = norm(diff);
+    if (diff_norm == 0)
+    {
+        return pol_;
+    }
+    Real3 const f = diff / diff_norm;
+    real_type const e_dot_f = dot_product(pol_, f);
+    Real3 result;
+    for (size_type i = 0; i < 3; ++i)
+    {
+        result[i] = -pol_[i] + 2 * e_dot_f * f[i];
+    }
+    return make_unit_vector(result);
+}
+
+//---------------------------------------------------------------------------//
+/*!
+ * Rotate the polarization with the direction (parallel transport).
+ *
+ * The rotation about \f$ \mathbf{d} \times \mathbf{d}' \f$ is singular if
+ * the new direction is opposite the old one, which is impossible for a
+ * transmitted photon unless both are tangent to the surface. In that case the
+ * polarization is kept and made orthogonal to the new direction.
+ */
+CELER_FUNCTION Real3 LookupTableInteractor::rotate_polarization(
+    Real3 const& new_dir) const
+{
+    real_type const denom = 1 + dot_product(dir_, new_dir);
+    if (denom < sqrt_tol<real_type>)
+    {
+        return make_unit_vector(make_orthogonal(pol_, new_dir));
+    }
+    real_type const coeff = dot_product(pol_, new_dir) / denom;
+    Real3 result;
+    for (size_type i = 0; i < 3; ++i)
+    {
+        result[i] = pol_[i] - coeff * (dir_[i] + new_dir[i]);
+    }
+    return make_unit_vector(result);
+}
+
+//---------------------------------------------------------------------------//
+}  // namespace optical
+}  // namespace celeritas
