@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: (Apache-2.0 OR MIT)
 //---------------------------------------------------------------------------//
 //! \file celeritas/optical/surface/model/LookupTableInteractor.hh
-//! \sa test/celeritas/optical/LookupTableInteractor.test.cc
 //---------------------------------------------------------------------------//
 #pragma once
 
@@ -80,7 +79,7 @@ namespace optical
  * the tables are read by bin with no interpolation. The tables carry no
  * polarization information.
  *
- * Differences from Geant4 11.4.3 for tables imported from DAVIS data:
+ * Differences from Geant4 11.4.3 for tables imported from Davis data:
  *  - Reflection and transmission use the angle block with the same incidence
  *    angle (Geant4 pairs reflection with block \f$ a - 1 \f$ and transmission
  *    with block \f$ 91 + a \f$).
