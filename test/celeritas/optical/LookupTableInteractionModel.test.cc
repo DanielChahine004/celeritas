@@ -160,8 +160,8 @@ TEST_F(LookupTableInteractionModelTest, invalid_edges)
 // Azimuth and elevation of the angle pairs
 TEST_F(LookupTableInteractionModelTest, invalid_angles)
 {
-    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
-    constexpr float inf = std::numeric_limits<float>::infinity();
+    static float const nan = std::numeric_limits<float>::quiet_NaN();
+    static float const inf = std::numeric_limits<float>::infinity();
 
     expect_table_error("nonfinite reflection angle",
                        [](auto& t) { t.reflection[1][1][0] = nan; });
