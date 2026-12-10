@@ -28,7 +28,7 @@ namespace test
 class LookupTableInteractionModelTest : public ::celeritas::test::Test
 {
   protected:
-    using AngleBin = inp::SurfaceLookupTable::AngleBin;
+    using DirectionBin = inp::SurfaceLookupTable::DirectionBin;
     using VecTable = LookupTableInteractionModel::VecTable;
     using LayerMap = std::map<PhysSurfaceId, inp::LookupTableInteraction>;
 
@@ -36,9 +36,9 @@ class LookupTableInteractionModelTest : public ::celeritas::test::Test
     static void set_grid(
         inp::SurfaceLookupTable& table, double lo, double hi, size_type n)
     {
-        table.incident_polar_grid.bounds[Bound::lo] = inp::AngleGrid::Turn{lo};
-        table.incident_polar_grid.bounds[Bound::hi] = inp::AngleGrid::Turn{hi};
-        table.incident_polar_grid.size = n;
+        table.incident_polar_grid.min = Turn_t<double>{lo};
+        table.incident_polar_grid.max = Turn_t<double>{hi};
+        table.incident_polar_grid.num = n;
     }
 
     //! Build a valid table with two bins, optionally with transmission
@@ -48,11 +48,13 @@ class LookupTableInteractionModelTest : public ::celeritas::test::Test
         table.label = "test_table";
         set_grid(table, 0, 0.25, 3);
         table.reflectivity = {0.25, 0.75};
-        table.reflection
-            = {AngleBin{{0.f, 0.5f}}, AngleBin{{0.f, 0.6f}, {1.f, 0.7f}}};
+        table.reflection = {DirectionBin{{Turn_t<float>{0.f}, 0.5f}},
+                            DirectionBin{{Turn_t<float>{0.f}, 0.6f},
+                                         {Turn_t<float>{0.25f}, 0.7f}}};
         if (transmission)
         {
-            table.transmission = {AngleBin{{0.f, 2.5f}}, AngleBin{{0.f, 2.6f}}};
+            table.transmission = {DirectionBin{{Turn_t<float>{0.f}, -0.5f}},
+                                  DirectionBin{{Turn_t<float>{0.f}, -0.6f}}};
         }
         return table;
     }
@@ -125,6 +127,12 @@ TEST_F(LookupTableInteractionModelTest, valid)
 {
     EXPECT_EQ("", build_error({make_table()}));
     EXPECT_EQ("", build_error({make_table(false)}));
+
+    // Bins without directions are valid
+    auto table = make_table();
+    table.reflection[0].clear();
+    table.transmission[1].clear();
+    EXPECT_EQ("", build_error({table}));
 }
 
 //---------------------------------------------------------------------------//
@@ -163,37 +171,39 @@ TEST_F(LookupTableInteractionModelTest, invalid_grid)
 }
 
 //---------------------------------------------------------------------------//
-// Azimuth and elevation of the angle pairs
-TEST_F(LookupTableInteractionModelTest, invalid_angles)
+// Azimuth and polar cosine of the directions
+TEST_F(LookupTableInteractionModelTest, invalid_directions)
 {
-    expect_table_error("nonfinite reflection angle", [](auto& t) {
-        t.reflection[1][1][0] = std::numeric_limits<float>::quiet_NaN();
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float inf = std::numeric_limits<float>::infinity();
+
+    expect_table_error("nonfinite reflection direction", [](auto& t) {
+        t.reflection[1][1].azimuth = Turn_t<float>{nan};
     });
-    expect_table_error("nonfinite reflection angle", [](auto& t) {
-        t.reflection[0][0][1] = std::numeric_limits<float>::infinity();
+    expect_table_error("nonfinite reflection direction",
+                       [](auto& t) { t.reflection[0][0].cos_polar = inf; });
+    expect_table_error("nonfinite transmission direction", [](auto& t) {
+        t.transmission[1][0].azimuth = Turn_t<float>{-inf};
     });
-    expect_table_error("nonfinite transmission angle", [](auto& t) {
-        t.transmission[1][0][0] = -std::numeric_limits<float>::infinity();
-    });
-    expect_table_error("nonfinite transmission angle", [](auto& t) {
-        t.transmission[0][0][1] = std::numeric_limits<float>::quiet_NaN();
-    });
+    expect_table_error("nonfinite transmission direction",
+                       [](auto& t) { t.transmission[0][0].cos_polar = nan; });
 
     // Reflected directions must stay in the incident medium
-    expect_table_error("reflection elevation 1.6 in bin 1",
-                       [](auto& t) { t.reflection[1][1][1] = 1.6f; });
-    expect_table_error("reflection elevation 2.5 in bin 0",
-                       [](auto& t) { t.reflection[0][0][1] = 2.5f; });
-    expect_table_error("reflection elevation -0.5 in bin 0",
-                       [](auto& t) { t.reflection[0][0][1] = -0.5f; });
+    expect_table_error("reflection polar cosine -0.5 in bin 1",
+                       [](auto& t) { t.reflection[1][1].cos_polar = -0.5f; });
+    expect_table_error("reflection polar cosine 1.5 in bin 0",
+                       [](auto& t) { t.reflection[0][0].cos_polar = 1.5f; });
+    expect_table_error("reflection polar cosine 0 in bin 0",
+                       [](auto& t) { t.reflection[0][0].cos_polar = 0.f; });
 
     // Transmitted directions must enter the next medium
-    expect_table_error("transmission elevation 1 in bin 0",
-                       [](auto& t) { t.transmission[0][0][1] = 1.f; });
-    expect_table_error("transmission elevation 0 in bin 1",
-                       [](auto& t) { t.transmission[1][0][1] = 0.f; });
-    expect_table_error("transmission elevation 3.5 in bin 1",
-                       [](auto& t) { t.transmission[1][0][1] = 3.5f; });
+    expect_table_error("transmission polar cosine 1 in bin 0",
+                       [](auto& t) { t.transmission[0][0].cos_polar = 1.f; });
+    expect_table_error("transmission polar cosine 0 in bin 1",
+                       [](auto& t) { t.transmission[1][0].cos_polar = 0.f; });
+    expect_table_error("transmission polar cosine -1.5 in bin 1", [](auto& t) {
+        t.transmission[1][0].cos_polar = -1.5f;
+    });
 }
 
 //---------------------------------------------------------------------------//
@@ -208,10 +218,6 @@ TEST_F(LookupTableInteractionModelTest, invalid_data)
                        [](auto& t) { t.reflectivity[1] = 1.5; });
     expect_table_error("unit interval",
                        [](auto& t) { t.reflectivity[0] = -0.1; });
-    expect_table_error("empty reflection bin 1",
-                       [](auto& t) { t.reflection[1].clear(); });
-    expect_table_error("empty transmission bin 0",
-                       [](auto& t) { t.transmission[0].clear(); });
 }
 
 //---------------------------------------------------------------------------//

@@ -39,19 +39,19 @@ UniformGridData validate_grid(inp::SurfaceLookupTable const& table)
                    << "look-up table '" << table.label
                    << "' needs at least one incidence angle bin with "
                       "increasing bounds");
-    CELER_VALIDATE(grid.num_bins() == table.reflectivity.size(),
+    CELER_VALIDATE(grid.num == table.reflectivity.size() + 1,
                    << "look-up table '" << table.label << "' has "
                    << table.reflectivity.size() << " reflectivities but "
-                   << grid.num_bins() << " incidence angle bins");
+                   << grid.num - 1 << " incidence angle bins");
 
     // The first bound must be exactly zero because the grid search requires
     // that the angle is not less than the first grid point
-    double const lo = native_value_from(grid.bounds[Bound::lo]);
-    double const hi = native_value_from(grid.bounds[Bound::hi]);
+    double const lo = native_value_from(grid.min);
+    double const hi = native_value_from(grid.max);
     CELER_VALIDATE(lo == 0 && soft_equal(double{constants::pi} / 2, hi),
                    << "look-up table '" << table.label
                    << "' incidence angles must span the range from 0 to pi/2");
-    return UniformGridData::from_bounds({lo, hi}, grid.size);
+    return UniformGridData::from_bounds({lo, hi}, grid.num);
 }
 
 //---------------------------------------------------------------------------//
@@ -79,88 +79,89 @@ void validate_table(inp::SurfaceLookupTable const& table)
 
 //---------------------------------------------------------------------------//
 /*!
- * Check the angle pairs of one bin.
+ * Check the directions of one bin.
  *
- * All angles must be finite. The elevation is measured from the normal that
- * points into the incident medium: reflected directions have an elevation in
- * [0, pi/2) and transmitted directions in (pi/2, pi]. The sign of the cosine
- * is evaluated in double precision from the stored single-precision value.
+ * All values must be finite, and the cosine must be in [-1, 1]. The polar
+ * angle is measured from the normal that points into the incident medium:
+ * reflected directions have a positive cosine and transmitted directions a
+ * negative one. A bin may have no directions.
  */
-void validate_angles(std::string const& label,
-                     char const* name,
-                     bool is_transmission,
-                     size_type bin,
-                     inp::SurfaceLookupTable::AngleBin const& angles)
+void validate_directions(std::string const& label,
+                         char const* name,
+                         bool is_transmission,
+                         size_type bin,
+                         inp::SurfaceLookupTable::DirectionBin const& dirs)
 {
-    // Single-precision pi exceeds the double-precision value
-    double const max_elevation = double{constants::pi} * (1 + 1e-6);
-    for (auto const& pair : angles)
+    for (auto const& dir : dirs)
     {
-        double const azimuth = pair[0];
-        double const elevation = pair[1];
-        CELER_VALIDATE(std::isfinite(azimuth) && std::isfinite(elevation),
+        double const azimuth = dir.azimuth.value();
+        double const cos_polar = dir.cos_polar;
+        CELER_VALIDATE(std::isfinite(azimuth) && std::isfinite(cos_polar),
                        << "look-up table '" << label << "' has a nonfinite "
-                       << name << " angle (azimuth " << azimuth
-                       << ", elevation " << elevation << ") in bin " << bin);
+                       << name << " direction (azimuth " << azimuth
+                       << " turns, cosine " << cos_polar << ") in bin " << bin);
         if (is_transmission)
         {
-            CELER_VALIDATE(
-                std::cos(elevation) < 0 && elevation <= max_elevation,
-                << "look-up table '" << label
-                << "' has a transmission elevation " << elevation << " in bin "
-                << bin << " outside the range (pi/2, pi]");
+            CELER_VALIDATE(-1 <= cos_polar && cos_polar < 0,
+                           << "look-up table '" << label
+                           << "' has a transmission polar cosine " << cos_polar
+                           << " in bin " << bin
+                           << " outside the range [-1, 0)");
         }
         else
         {
-            CELER_VALIDATE(std::cos(elevation) > 0 && elevation >= 0,
+            CELER_VALIDATE(0 < cos_polar && cos_polar <= 1,
                            << "look-up table '" << label
-                           << "' has a reflection elevation " << elevation
-                           << " in bin " << bin
-                           << " outside the range [0, pi/2)");
+                           << "' has a reflection polar cosine " << cos_polar
+                           << " in bin " << bin << " outside the range (0, 1]");
         }
     }
 }
 
 //---------------------------------------------------------------------------//
 /*!
- * Insert the blocks of angle pairs for each bin of a table.
+ * Insert the blocks of directions for each bin of a table.
  *
- * Consecutive identical blocks (placeholders filled by the table builder) are
- * stored once.
+ * Consecutive identical blocks are stored once.
  */
-ItemRange<ItemRange<LookupTableAngles>> insert_blocks(
+ItemRange<ItemRange<LookupTableDirection>> insert_blocks(
     std::string const& label,
     char const* name,
     bool is_transmission,
-    std::vector<inp::SurfaceLookupTable::AngleBin> const& bins,
+    std::vector<inp::SurfaceLookupTable::DirectionBin> const& bins,
     HostVal<LookupTableInteractionData>& data)
 {
     auto build_blocks = CollectionBuilder{&data.blocks};
-    auto build_angles = CollectionBuilder{&data.angles};
+    auto build_directions = CollectionBuilder{&data.directions};
 
-    std::vector<ItemRange<LookupTableAngles>> ranges;
+    std::vector<ItemRange<LookupTableDirection>> ranges;
     ranges.reserve(bins.size());
     for (auto i : range(bins.size()))
     {
-        CELER_VALIDATE(!bins[i].empty(),
-                       << "look-up table '" << label << "' has an empty "
-                       << name << " bin " << i);
-        validate_angles(label, name, is_transmission, i, bins[i]);
-        if (i > 0 && bins[i] == bins[i - 1])
+        validate_directions(label, name, is_transmission, i, bins[i]);
+        if (i > 0
+            && std::equal(bins[i].begin(),
+                          bins[i].end(),
+                          bins[i - 1].begin(),
+                          bins[i - 1].end(),
+                          [](auto const& a, auto const& b) {
+                              return a.azimuth.value() == b.azimuth.value()
+                                     && a.cos_polar == b.cos_polar;
+                          }))
         {
             ranges.push_back(ranges.back());
         }
         else
         {
-            // Device angles are single precision
-            std::vector<LookupTableAngles> angles;
-            angles.reserve(bins[i].size());
-            for (auto const& pair : bins[i])
+            // Device directions are single precision
+            std::vector<LookupTableDirection> dirs;
+            dirs.reserve(bins[i].size());
+            for (auto const& dir : bins[i])
             {
-                angles.push_back(static_array_cast<float>(pair));
+                dirs.push_back({dir.azimuth.value(), dir.cos_polar});
             }
             ranges.push_back(
-                build_angles.insert_back(angles.begin(), angles.end()));
+                build_directions.insert_back(dirs.begin(), dirs.end()));
         }
     }
     return build_blocks.insert_back(ranges.begin(), ranges.end());
@@ -182,7 +183,7 @@ LookupTableRecord insert_table(inp::SurfaceLookupTable const& table,
                                                   table.reflectivity.end());
     record.reflection = insert_blocks(
         table.label, "reflection", false, table.reflection, data);
-    if (table.has_transmission())
+    if (!table.transmission.empty())
     {
         record.transmission = insert_blocks(
             table.label, "transmission", true, table.transmission, data);

@@ -4,7 +4,7 @@
 //---------------------------------------------------------------------------//
 //! \file celeritas/optical/SurfacePhysicsInteractionIntegration.test.cc
 //---------------------------------------------------------------------------//
-
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -318,10 +318,10 @@ class SurfacePhysicsIntegrationBackPaintedTest
 
 //---------------------------------------------------------------------------//
 /*!
- * Build a look-up-table surface with constant reflectivity and single angle
- * pairs.
+ * Build a look-up-table surface with constant reflectivity and single
+ * directions.
  *
- * Reflected photons have an elevation of 0.3 rad (staying in the incident
+ * Reflected photons have a polar angle of 0.3 rad (staying in the incident
  * volume) and transmitted photons 2.5 rad (entering the next volume).
  */
 class SurfacePhysicsIntegrationLookupTableTest
@@ -348,15 +348,16 @@ class SurfacePhysicsIntegrationLookupTableTest
 
         inp::SurfaceLookupTable table;
         table.label = "test_table";
-        table.incident_polar_grid.bounds[Bound::lo] = inp::AngleGrid::Turn{0};
-        table.incident_polar_grid.bounds[Bound::hi]
-            = inp::AngleGrid::Turn{0.25};
-        table.incident_polar_grid.size = 91;
+        table.incident_polar_grid.min = Turn_t<double>{0};
+        table.incident_polar_grid.max = Turn_t<double>{0.25};
+        table.incident_polar_grid.num = 91;
         table.reflectivity.assign(90, reflectivity_);
-        table.reflection.assign(90, {{0.f, 0.3f}});
-        if (has_transmission_)
+        table.reflection.assign(
+            90, {{Turn_t<float>{0.f}, static_cast<float>(std::cos(0.3))}});
+        if (with_transmission_)
         {
-            table.transmission.assign(90, {{0.f, 2.5f}});
+            table.transmission.assign(
+                90, {{Turn_t<float>{0.f}, static_cast<float>(std::cos(2.5))}});
         }
         input.interaction.lookup_tables.push_back(std::move(table));
     }
@@ -366,7 +367,7 @@ class SurfacePhysicsIntegrationLookupTableTest
     double efficiency_{0};
     //! Add an efficiency grid even if its value is zero
     bool has_efficiency_grid_{false};
-    bool has_transmission_{true};
+    bool with_transmission_{true};
 };
 
 //---------------------------------------------------------------------------//
@@ -522,7 +523,7 @@ TEST_F(SurfacePhysicsIntegrationLookupTableTest, detect)
 {
     reflectivity_ = 0;
     efficiency_ = 0.5;
-    has_transmission_ = false;
+    with_transmission_ = false;
 
     std::vector<RealTurn> angles{RealTurn{0}, 30 * degree, 60 * degree};
 
@@ -564,7 +565,7 @@ TEST_F(SurfacePhysicsIntegrationLookupTableTest, zero_efficiency)
 TEST_F(SurfacePhysicsIntegrationLookupTableTest, absorb)
 {
     reflectivity_ = 0;
-    has_transmission_ = false;
+    with_transmission_ = false;
 
     std::vector<RealTurn> angles{RealTurn{0}, 30 * degree, 60 * degree};
 

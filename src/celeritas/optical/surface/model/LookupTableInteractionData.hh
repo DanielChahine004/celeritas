@@ -20,9 +20,9 @@ namespace celeritas
 namespace optical
 {
 //---------------------------------------------------------------------------//
-//! Azimuth and elevation (radians) of a sampled photon, stored in single
-//! precision regardless of \c real_type
-using LookupTableAngles = Array<float, 2>;
+//! Azimuth (turns) and cosine of the polar angle of a sampled photon, stored
+//! in single precision regardless of \c real_type
+using LookupTableDirection = Array<float, 2>;
 
 //---------------------------------------------------------------------------//
 /*!
@@ -31,22 +31,17 @@ using LookupTableAngles = Array<float, 2>;
  * The \c incident_polar grid has \em N bins (\em N + 1 grid points) uniform
  * in the incidence polar angle (radians), and the \c reflectivity range has
  * one entry per bin. The \c reflection and
- * \c transmission entries are ranges (one per bin) of angle pairs in the
- * \c LookupTableInteractionData::blocks collection. An empty \c transmission
- * range means the table has no transmission data.
+ * \c transmission entries are ranges (one per bin) of directions in the
+ * \c LookupTableInteractionData::blocks collection. A range may be empty
+ * (the photon stays on its line). An empty \c transmission range means the
+ * table has no transmission data.
  */
 struct LookupTableRecord
 {
     UniformGridData incident_polar;
     ItemRange<real_type> reflectivity;
-    ItemRange<ItemRange<LookupTableAngles>> reflection;
-    ItemRange<ItemRange<LookupTableAngles>> transmission;
-
-    //! Whether the table has transmission data
-    CELER_FUNCTION bool has_transmission() const
-    {
-        return !transmission.empty();
-    }
+    ItemRange<ItemRange<LookupTableDirection>> reflection;
+    ItemRange<ItemRange<LookupTableDirection>> transmission;
 
     //! Whether the record is assigned
     explicit CELER_FUNCTION operator bool() const
@@ -90,9 +85,9 @@ struct LookupTableInteractionData
     SurfaceItems<LookupTableSurfaceRecord> surfaces;
     TableItems<LookupTableRecord> tables;
 
-    //! Ranges of angle pairs for each bin of each table
-    Items<ItemRange<LookupTableAngles>> blocks;
-    Items<LookupTableAngles> angles;
+    //! Ranges of directions for each bin of each table
+    Items<ItemRange<LookupTableDirection>> blocks;
+    Items<LookupTableDirection> directions;
     Items<real_type> reals;
 
     //// METHODS ////
@@ -100,8 +95,9 @@ struct LookupTableInteractionData
     //! Whether data are assigned and valid
     explicit CELER_FUNCTION operator bool() const
     {
+        // Directions may be empty if every bin is empty
         return !surfaces.empty() && !tables.empty() && !blocks.empty()
-               && !angles.empty() && !reals.empty();
+               && !reals.empty();
     }
 
     //! Assign from another set of data
@@ -113,7 +109,7 @@ struct LookupTableInteractionData
         surfaces = other.surfaces;
         tables = other.tables;
         blocks = other.blocks;
-        angles = other.angles;
+        directions = other.directions;
         reals = other.reals;
         CELER_ENSURE(*this);
         return *this;
