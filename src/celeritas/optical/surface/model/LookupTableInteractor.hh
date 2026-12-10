@@ -140,7 +140,7 @@ class LookupTableInteractor
     template<class Engine>
     inline CELER_FUNCTION SurfaceInteraction sample_direction(
         ItemRange<LookupTableDirection> const& block,
-        bool is_reflection,
+        SurfaceInteraction::Action empty_action,
         Engine&) const;
 
     // Calculate the new direction from azimuth turn and polar cosine
@@ -233,8 +233,9 @@ CELER_FUNCTION SurfaceInteraction LookupTableInteractor::operator()(
     real_type reflectivity = data_.reals[table_.reflectivity][bin];
     if (generate_canonical(rng) <= reflectivity)
     {
-        return this->sample_direction(
-            data_.blocks[table_.reflection][bin], true, rng);
+        return this->sample_direction(data_.blocks[table_.reflection][bin],
+                                      SurfaceInteraction::Action::reflected,
+                                      rng);
     }
 
     if (efficiency_ > 0 || table_.transmission.empty())
@@ -247,35 +248,31 @@ CELER_FUNCTION SurfaceInteraction LookupTableInteractor::operator()(
         return SurfaceInteraction::from_absorption();
     }
 
-    return this->sample_direction(
-        data_.blocks[table_.transmission][bin], false, rng);
+    return this->sample_direction(data_.blocks[table_.transmission][bin],
+                                  SurfaceInteraction::Action::refracted,
+                                  rng);
 }
 
 //---------------------------------------------------------------------------//
 /*!
  * Sample a direction from a block and calculate the new track state.
  *
- * An empty block leaves the photon on its line.
+ * An empty block leaves the photon on its line with the given action: the
+ * direction is reversed if the action is a reflection.
  */
 template<class Engine>
 CELER_FUNCTION SurfaceInteraction LookupTableInteractor::sample_direction(
     ItemRange<LookupTableDirection> const& block,
-    bool is_reflection,
+    SurfaceInteraction::Action empty_action,
     Engine& rng) const
 {
     SurfaceInteraction result;
     if (block.empty())
     {
-        if (is_reflection)
-        {
-            result.action = SurfaceInteraction::Action::reflected;
-            result.direction = -dir_;
-        }
-        else
-        {
-            result.action = SurfaceInteraction::Action::refracted;
-            result.direction = dir_;
-        }
+        result.action = empty_action;
+        result.direction
+            = empty_action == SurfaceInteraction::Action::reflected ? -dir_
+                                                                    : dir_;
         result.polarization = pol_;
         return result;
     }
