@@ -32,6 +32,9 @@ class LookupTableInteractionModelTest : public ::celeritas::test::Test
     using VecTable = LookupTableInteractionModel::VecTable;
     using LayerMap = std::map<PhysSurfaceId, inp::LookupTableInteraction>;
 
+    //! Invalid direction value
+    static constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+
     //! Set the incidence angle grid (bounds in turns, number of points)
     static void set_grid(
         inp::SurfaceLookupTable& table, double lo, double hi, size_type n)
@@ -174,7 +177,6 @@ TEST_F(LookupTableInteractionModelTest, invalid_grid)
 // Azimuth and polar cosine of the directions
 TEST_F(LookupTableInteractionModelTest, invalid_directions)
 {
-    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
     constexpr float inf = std::numeric_limits<float>::infinity();
 
     expect_table_error("nonfinite reflection direction", [](auto& t) {
