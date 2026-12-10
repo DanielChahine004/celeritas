@@ -13,15 +13,14 @@
 #include <variant>
 #include <vector>
 
-#include "corecel/cont/Array.hh"
 #include "corecel/cont/EnumArray.hh"
 #include "corecel/cont/Range.hh"
-#include "corecel/grid/GridTypes.hh"
 #include "corecel/inp/Distributions.hh"
 #include "corecel/inp/Grid.hh"
 #include "corecel/math/Turn.hh"
 #include "celeritas/Quantities.hh"
 #include "celeritas/Types.hh"
+#include "celeritas/inp/Field.hh"
 #include "celeritas/io/ImportOpticalMaterial.hh"
 #include "celeritas/io/ImportOpticalModel.hh"
 #include "celeritas/optical/Types.hh"
@@ -494,34 +493,6 @@ struct DielectricInteraction
 
 //---------------------------------------------------------------------------//
 /*!
- * Uniform grid of angles.
- *
- * Like \c UniformGridData , \c size is the number of grid points (bin
- * edges), so a grid with \em N bins has \c size of \em N + 1 . The first and
- * last points are the \c bounds , and the points are equally spaced.
- */
-struct AngleGrid
-{
-    using Turn = Turn_t<double>;
-    using GridBound = EnumArray<Bound, Turn>;
-
-    //! Angle of the first and last grid points
-    GridBound bounds;
-    //! Number of grid points (bin edges)
-    size_type size{};
-
-    //! Number of bins between grid points
-    size_type num_bins() const { return size > 0 ? size - 1 : 0; }
-
-    //! Whether the grid is assigned and valid
-    explicit operator bool() const
-    {
-        return size >= 2 && bounds[Bound::lo] < bounds[Bound::hi];
-    }
-};
-
-//---------------------------------------------------------------------------//
-/*!
  * Look-up table for a surface interaction.
  *
  * The incidence angle \f$ \theta \f$ (polar angle between the photon
@@ -540,37 +511,45 @@ struct AngleGrid
  * energy is positive (see \c LookupTableInteraction ). The wavelength does not
  * change and the tables do not depend on it.
  *
- * Directions are (azimuth, elevation) pairs in radians: azimuth is measured
- * from the forward in-plane direction, and elevation from the surface normal
- * pointing into the incident medium. Reflected directions must have an
- * elevation below \f$ \pi/2 \f$ and transmitted directions an elevation above
- * \f$ \pi/2 \f$ . Surfaces may share a table. Geant4 Davis
+ * Directions are \c Direction values (azimuth as a turn, cosine of the polar
+ * angle), the quantities \c from_spherical takes (its azimuth in radians):
+ * azimuth is measured from the forward in-plane direction, and the polar angle
+ * from the surface normal pointing into the incident medium. Reflected
+ * directions have a positive cosine and transmitted directions a negative one.
+ * A bin without directions leaves the photon on its line (reversed on
+ * reflection, unchanged on transmission), which is how Geant4 treats incidence
+ * below one degree. Values are single precision, as in the Geant4 data files:
+ * a table holds millions of samples. Surfaces may share a table. Geant4 Davis
  * surfaces are imported into this form. The kernel and references are in
  * \rstref{Look-up-table model,optical_lookup_table_model} .
  */
 struct SurfaceLookupTable
 {
-    using AngleBin = std::vector<Array<double, 2>>;
+    //! Outgoing direction about the surface normal
+    struct Direction
+    {
+        Turn_t<float> azimuth;
+        float cos_polar{};
+    };
+    using DirectionBin = std::vector<Direction>;
+    using AngleGrid = AxisGrid<Turn_t<double>>;
 
     //! Description of the table origin
     std::string label;
     //! Incidence polar angle bins
     AngleGrid incident_polar_grid;
     //! Reflectivity for each incidence angle bin
-    std::vector<double> reflectivity;
+    std::vector<float> reflectivity;
     //! Angular distribution of reflected photons for each bin
-    std::vector<AngleBin> reflection;
+    std::vector<DirectionBin> reflection;
     //! Angular distribution of transmitted photons (empty: no transmission)
-    std::vector<AngleBin> transmission;
-
-    //! Whether the table allows transmission
-    bool has_transmission() const { return !transmission.empty(); }
+    std::vector<DirectionBin> transmission;
 
     // Whether the data are assigned
     explicit operator bool() const
     {
         return incident_polar_grid
-               && reflectivity.size() == incident_polar_grid.num_bins()
+               && reflectivity.size() + 1 == incident_polar_grid.num
                && reflection.size() == reflectivity.size()
                && (transmission.empty()
                    || transmission.size() == reflectivity.size());
@@ -588,6 +567,13 @@ struct SurfaceLookupTable
  * detected photon is passed on as a transmission through the surface
  * unchanged, as in \c GridReflectivityModel (Geant4 instead kills it at the
  * surface); an undetected photon is killed.
+ *
+ * The reflectivity and the efficiency are part of the interaction, not of a
+ * \c GridReflection : the reflectivity is a function of the incidence angle
+ * stored with the directions it selects between, and the efficiency applies
+ * only to photons that the table does not reflect. The surface's
+ * reflectivity step is therefore \c FresnelReflection , which passes every
+ * photon on to the interaction.
  */
 struct LookupTableInteraction
 {

@@ -8,12 +8,14 @@
 
 #include <sstream>
 #include <string>
+#include <vector>
 #include <G4LogicalSurface.hh>
 #include <G4OpticalSurface.hh>
 #include <G4Version.hh>
 
 #include "corecel/Assert.hh"
 #include "corecel/inp/Grid.hh"
+#include "corecel/io/Join.hh"
 #include "corecel/io/Logger.hh"
 
 #include "DavisTableBuilder.hh"
@@ -179,13 +181,16 @@ bool is_probability(inp::Grid const& grid)
  */
 inp::SurfaceLookupTable load_davis_table(G4OpticalSurface const& surf)
 {
-    DavisTableBuilder const build_table;
-    size_type const num_lut = build_table.lut_size();
-    size_type const num_refl = build_table.num_angles();
+    // Geant4's accessors give the table sizes
+    auto* g4surf = const_cast<G4OpticalSurface*>(&surf);
+    size_type const num_refl = g4surf->GetRefMax();
+    size_type const pairs_per_block = g4surf->GetLUTbins();
+    // Geant4's table length is one more than the data: use the largest whole
+    // number of blocks per section (two sections, two floats per pair)
+    size_type const group = 4 * pairs_per_block;
+    size_type const num_lut = g4surf->GetInmax() / group * group;
 
     // Copy from double (G4's accessor) to float (the file's precision)
-    // Geant4's table accessors are not const
-    auto* g4surf = const_cast<G4OpticalSurface*>(&surf);
     std::vector<float> lut(num_lut);
     for (size_type i = 0; i < num_lut; ++i)
     {
@@ -198,7 +203,8 @@ inp::SurfaceLookupTable load_davis_table(G4OpticalSurface const& surf)
         refl[i] = static_cast<float>(
             g4surf->GetReflectivityLUTValue(static_cast<int>(i)));
     }
-    return build_table(surf.GetFinish(), make_span(lut), make_span(refl));
+    return DavisTableBuilder{}(
+        make_span(lut), make_span(refl), pairs_per_block);
 }
 
 //---------------------------------------------------------------------------//
@@ -270,16 +276,17 @@ void GeantSurfacePhysicsLoader::operator()(SurfaceId sid)
     try
     {
         this->check_unimplemented_properties(helper);
-        // Geant4 reads the Davis look-up tables only for the Davis model
-        CELER_VALIDATE(
-            surf.GetType() != G4ST::dielectric_LUTDAVIS
-                || model == G4OSM::DAVIS,
-            << "optical surface '" << surf.GetName()
-            << "' (surface id=" << sid.unchecked_get() << ") has type "
-            << to_cstring(surf.GetType()) << " but model '" << to_cstring(model)
-            << "': Geant4 loads the Davis look-up tables only for "
-               "the Davis model, so set the surface model to Geant4's "
-               "G4OpticalSurfaceModel DAVIS");
+        // Geant4 10.7 and newer read the Davis tables only for the Davis
+        // model (older versions for the Davis type): require both
+        CELER_VALIDATE(surf.GetType() != G4ST::dielectric_LUTDAVIS
+                           || model == G4OSM::DAVIS,
+                       << "optical surface '" << surf.GetName()
+                       << "' (surface id=" << sid.unchecked_get()
+                       << ") has type " << to_cstring(surf.GetType())
+                       << " but model '" << to_cstring(model)
+                       << "': Davis look-up tables are imported only for the "
+                          "Davis model, so set the surface model to Geant4's "
+                          "G4OpticalSurfaceModel DAVIS");
         switch (model)
         {
             case G4OSM::glisur:
@@ -462,26 +469,37 @@ void GeantSurfacePhysicsLoader::insert_davis(
                    << " for Davis model on '" << surf.GetName()
                    << "' (surface id=" << helper.surface_id().unchecked_get()
                    << "): expected dielectric_LUTDAVIS");
-    // Reject an unsupported finish before reading any Geant4 table
-    DavisTableBuilder::block_shift(surf.GetFinish());
 
     inp::LookupTableInteraction interaction;
     helper.get_property(interaction.efficiency, "EFFICIENCY");
 
+    // Report all unsupported properties at once
     inp::Grid temp;
+    std::vector<std::string> unsupported;
     for (std::string name : {"REFLECTIVITY", "TRANSMITTANCE"})
     {
-        CELER_VALIDATE(!helper.get_property(temp, name),
-                       << "unsupported property '" << name
-                       << "' on Davis surface '" << surf.GetName()
-                       << "' (surface id="
-                       << helper.surface_id().unchecked_get()
-                       << "): the Davis model takes reflectivity and "
-                          "transmission from its look-up table");
+        if (helper.get_property(temp, name))
+        {
+            unsupported.push_back("'" + name + "'");
+        }
     }
+    CELER_VALIDATE(unsupported.empty(),
+                   << "unsupported "
+                   << join(unsupported.begin(), unsupported.end(), ", ")
+                   << " on Davis surface '" << surf.GetName()
+                   << "' (surface id=" << helper.surface_id().unchecked_get()
+                   << "): the Davis model takes reflectivity and "
+                      "transmission from its look-up table");
+
+    // Geant4 reads a table only for the Davis finishes
+    auto const finish = surf.GetFinish();
+    CELER_VALIDATE(finish >= G4OSF::Rough_LUT && finish <= G4OSF::Detector_LUT,
+                   << "invalid surface finish " << to_cstring(finish)
+                   << " for Davis model on '" << surf.GetName()
+                   << "' (surface id=" << helper.surface_id().unchecked_get()
+                   << ")");
 
     // Build the table for this finish if needed
-    auto const finish = surf.GetFinish();
     auto iter = davis_tables_.find(finish);
     if (iter == davis_tables_.end())
     {

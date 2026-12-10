@@ -6,8 +6,7 @@
 //---------------------------------------------------------------------------//
 
 #include <algorithm>
-#include <cstdlib>
-#include <fstream>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <string>
@@ -17,6 +16,7 @@
 #include "corecel/ScopedLogStorer.hh"
 #include "corecel/cont/Range.hh"
 #include "corecel/io/Logger.hh"
+#include "corecel/sys/Environment.hh"
 #include "geocel/SurfaceParams.hh"
 #include "celeritas/GeantTestBase.hh"
 #include "celeritas/ext/GeantImporter.hh"
@@ -391,6 +391,7 @@ TEST_F(InvalidSurfaceImporterTest, errors)
         {"complex_and_tra", "unsupported optical 'REALRINDEX'"},
         {"davis_wrong_model", "only for the Davis model"},
         {"davis_wrong_type", "expected dielectric_LUTDAVIS"},
+        {"davis_wrong_finish", "invalid surface finish"},
     };
 
     auto const& messages = scoped_log.messages();
@@ -428,8 +429,10 @@ class DavisSurfaceImporterTest : public SurfaceImporterTest
     void SetUp() override
     {
         SurfaceImporterTest::SetUp();
-        char const* dir = std::getenv("G4REALSURFACEDATA");
-        if (!dir || !std::ifstream(std::string(dir) + "/Polished_LUT.z"))
+        std::string const dir = celeritas::getenv("G4REALSURFACEDATA");
+        if (dir.empty()
+            || !std::filesystem::exists(
+                std::filesystem::path(dir) / "Polished_LUT.z"))
         {
             GTEST_SKIP() << "Geant4 RealSurface data is not available "
                             "(G4REALSURFACEDATA)";
@@ -464,11 +467,9 @@ TEST_F(DavisSurfaceImporterTest, import)
     auto const& polished = interaction.lookup_tables.front();
     ASSERT_TRUE(polished);
     EXPECT_EQ("Polished_LUT", polished.label);
-    EXPECT_EQ(91, polished.incident_polar_grid.size);
-    EXPECT_EQ(90, polished.incident_polar_grid.num_bins());
-    EXPECT_SOFT_EQ(0.0, polished.incident_polar_grid.bounds[Bound::lo].value());
-    EXPECT_SOFT_EQ(0.25,
-                   polished.incident_polar_grid.bounds[Bound::hi].value());
+    EXPECT_EQ(91, polished.incident_polar_grid.num);
+    EXPECT_SOFT_EQ(0.0, polished.incident_polar_grid.min.value());
+    EXPECT_SOFT_EQ(0.25, polished.incident_polar_grid.max.value());
     ASSERT_EQ(90, polished.reflectivity.size());
     ASSERT_EQ(90, polished.reflection.size());
     ASSERT_EQ(90, polished.transmission.size());
@@ -477,20 +478,31 @@ TEST_F(DavisSurfaceImporterTest, import)
         EXPECT_GE(r, 0);
         EXPECT_LE(r, 1);
     }
-    EXPECT_TRUE(polished.has_transmission());
-    EXPECT_SOFT_NEAR(0.087875, polished.reflectivity[0], 1e-6);
-    EXPECT_SOFT_NEAR(0.082768, polished.reflectivity[1], 1e-6);
-    EXPECT_SOFT_NEAR(0.083924, polished.reflectivity[2], 1e-6);
+    EXPECT_FALSE(polished.transmission.empty());
+    EXPECT_EQ(0.087875f, polished.reflectivity[0]);
+    EXPECT_EQ(0.082768f, polished.reflectivity[1]);
+    EXPECT_EQ(0.083924f, polished.reflectivity[2]);
 
-    // Padding is removed; entry 87 uses data block 89
-    EXPECT_EQ(16872, polished.reflection[0].size());
-    EXPECT_EQ(15760, polished.reflection[1].size());
-    EXPECT_EQ(20000, polished.reflection[40].size());
-    EXPECT_EQ(11000, polished.reflection[87].size());
-    EXPECT_EQ(11000, polished.reflection[89].size());
-    EXPECT_EQ(20000, polished.transmission[0].size());
-    // Empty transmission blocks are filled from lower angles
-    EXPECT_FALSE(polished.transmission[40].empty());
+    // Bin zero has no directions; bin i reads block i - 1 (reflection) and
+    // block i (transmission), with padding removed
+    EXPECT_TRUE(polished.reflection[0].empty());
+    EXPECT_TRUE(polished.transmission[0].empty());
+    EXPECT_EQ(16872, polished.reflection[1].size());
+    EXPECT_EQ(16872, polished.reflection[2].size());
+    EXPECT_EQ(20000, polished.reflection[41].size());
+    EXPECT_FALSE(polished.transmission[1].empty());
+    EXPECT_FALSE(polished.transmission[20].empty());
+    // Past the critical angle the file has no transmitted directions
+    EXPECT_TRUE(polished.transmission[41].empty());
+    EXPECT_EQ(1.0f, polished.reflectivity[41]);
+    for (auto const& dir : polished.reflection[41])
+    {
+        EXPECT_GT(dir.cos_polar, 0);
+    }
+    for (auto const& dir : polished.transmission[20])
+    {
+        EXPECT_LT(dir.cos_polar, 0);
+    }
 }
 
 //---------------------------------------------------------------------------//
@@ -519,9 +531,8 @@ TEST_F(DavisDetectorSurfaceImporterTest, import)
     auto const& detector = interaction.lookup_tables.front();
     ASSERT_TRUE(detector);
     EXPECT_EQ("Detector_LUT", detector.label);
-    EXPECT_EQ(91, detector.incident_polar_grid.size);
+    EXPECT_EQ(91, detector.incident_polar_grid.num);
     EXPECT_EQ(90, detector.reflection.size());
-    EXPECT_FALSE(detector.has_transmission());
     EXPECT_TRUE(detector.transmission.empty());
 
     // The Geant4 tables pass the validation of the interaction model
@@ -541,18 +552,20 @@ class InvalidDavisSurfaceImporterTest : public DavisSurfaceImporterTest
     }
 };
 
-TEST_F(InvalidDavisSurfaceImporterTest, reflectivity)
+TEST_F(InvalidDavisSurfaceImporterTest, properties)
 {
     ScopedLogStorer scoped_log{&celeritas::self_logger(), LogLevel::critical};
     EXPECT_THROW(this->imported_data(), RuntimeError);
 
+    // Both rejected properties are reported in one message
     auto const& messages = scoped_log.messages();
     ASSERT_EQ(1, messages.size()) << scoped_log;
-    EXPECT_NE(std::string::npos, messages.front().find("'REFLECTIVITY'"))
-        << messages.front();
-    EXPECT_NE(std::string::npos,
-              messages.front().find("davis_with_reflectivity"))
-        << messages.front();
+    for (char const* text :
+         {"'REFLECTIVITY'", "'TRANSMITTANCE'", "davis_with_properties"})
+    {
+        EXPECT_NE(std::string::npos, messages.front().find(text))
+            << messages.front();
+    }
 }
 
 //---------------------------------------------------------------------------//
